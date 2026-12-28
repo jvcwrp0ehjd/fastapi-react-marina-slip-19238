@@ -1,0 +1,31 @@
+id: fastapi-react-marina-slip-19238
+title: Community marina wet slip and shore power reservations
+category: B5
+difficulty: medium
+stack:
+  backend: FastAPI 0.115.6 on Python 3.12
+  frontend: React 18.3.1 with Vite 5.4.11 and TypeScript 5.6.3
+  database: PostgreSQL 16 in Compose, SQLite for offline deterministic runs
+seed: 519238
+instruction: instruction.md
+workspace: workspace
+solution:
+  reference: solution/solve.sh
+  reference_patch: solution/reference.patch
+  alt_impl: solution/alt_impl/apply_alt_impl.sh
+  alt_impl_patch: solution/alt_impl/alt_impl.patch
+verifier:
+  entry: verifier/run_verifier.sh
+  behavior_tests: verifier/test_marina_behavior.py
+  ui_logic_tests: verifier/test_ui_logic.mjs
+  negative_controls: verifier/negative_controls.py
+  compliance_scan: verifier/compliance_scan.py
+audit:
+  - audit/nop_result.txt
+  - audit/oracle_result.txt
+  - audit/alt_impl_result.txt
+  - audit/negative_controls.txt
+  - audit/spdx_inventory.json
+  - audit/compliance_scan.txt
+  - audit/SHA256SUMS
+license: MIT

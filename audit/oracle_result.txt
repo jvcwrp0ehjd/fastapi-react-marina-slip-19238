@@ -1,0 +1,74 @@
+command: PYTHON=/tmp/venv19238/bin/python bash verifier/run_verifier.sh reference
+date_utc: 2026-12-28T17:47:15Z
+python: Python 3.12.3
+node: v24.22.1
+docker: unavailable in this sandbox, container stack provided but not executed here
+database_mode: sqlite offline deterministic, seed=519238
+---
+seed determinism check (two fresh databases, seed=519238):
+{'slips': 24, 'owners': 48, 'historical_stays': 180, 'seeded': True}
+{'slips': 24, 'owners': 48, 'historical_stays': 180, 'seeded': True}
+seed_dump_sha256: ['e7592aba4825276eaf985c2da195afe5626fa61ff1db94c891256ab0bc5a9fc0', 'e7592aba4825276eaf985c2da195afe5626fa61ff1db94c891256ab0bc5a9fc0']
+identical: True
+---
+verifier mode: reference
+Python 3.12.3
+fastapi installed: True
+v24.22.1
+test_adjacent_half_open_allowed (test_marina_behavior.MarinaBehaviorTest.test_adjacent_half_open_allowed) ... ok
+test_availability_reflects_booking (test_marina_behavior.MarinaBehaviorTest.test_availability_reflects_booking) ... ok
+test_concurrent_debits_never_overdraw (test_marina_behavior.MarinaBehaviorTest.test_concurrent_debits_never_overdraw) ... ok
+test_cross_season_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_cross_season_pricing_exact) ... ok
+test_double_cancel_409_and_rebook_after_cancel (test_marina_behavior.MarinaBehaviorTest.test_double_cancel_409_and_rebook_after_cancel) ... ok
+test_early_cancel_full_refund (test_marina_behavior.MarinaBehaviorTest.test_early_cancel_full_refund) ... ok
+test_exact_fit_boundary_allowed (test_marina_behavior.MarinaBehaviorTest.test_exact_fit_boundary_allowed) ... ok
+test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... ok
+test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... /tmp/venv19238/lib/python3.12/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+  _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+ok
+test_fit_beam_and_draft_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_beam_and_draft_rejected_422) ... ok
+test_fit_length_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_length_rejected_422) ... ok
+test_fit_power_exceeds_slip_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_power_exceeds_slip_422) ... ok
+test_get_reservation_roundtrip (test_marina_behavior.MarinaBehaviorTest.test_get_reservation_roundtrip) ... ok
+test_health_and_catalog_regression (test_marina_behavior.MarinaBehaviorTest.test_health_and_catalog_regression) ... ok
+test_insufficient_credit_402_no_side_effects (test_marina_behavior.MarinaBehaviorTest.test_insufficient_credit_402_no_side_effects) ... ok
+test_invalid_range_and_power_422 (test_marina_behavior.MarinaBehaviorTest.test_invalid_range_and_power_422) ... ok
+test_late_cancel_fee_ledger (test_marina_behavior.MarinaBehaviorTest.test_late_cancel_fee_ledger) ... ok
+test_off_season_no_power_pricing (test_marina_behavior.MarinaBehaviorTest.test_off_season_no_power_pricing) ... ok
+test_overlap_rejected_409 (test_marina_behavior.MarinaBehaviorTest.test_overlap_rejected_409) ... ok
+test_peak_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_peak_pricing_exact) ... ok
+test_seeded_history_counts (test_marina_behavior.MarinaBehaviorTest.test_seeded_history_counts) ... ok
+test_statement_sums_match_ledger (test_marina_behavior.MarinaBehaviorTest.test_statement_sums_match_ledger) ... ok
+test_unknown_owner_and_slip_404 (test_marina_behavior.MarinaBehaviorTest.test_unknown_owner_and_slip_404) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 0.288s
+
+OK
+ok - peak estimate matches server pricing
+ok - cross season estimate matches server pricing
+ok - off season no power estimate
+ok - vessel fit gate mirrors slip limits
+ok - late cancel fee boundary at 24 hours
+ok - money formatting and statement totals
+UI logic tests passed: 6
+api_tests_exit=0 ui_tests_exit=0
+VERIFIER PASS mode=reference
+exit_code=0
+--- frontend production build (reference tree, temp copy)
+
+added 67 packages in 2s
+
+> marina-slip-ui@1.0.0 build
+> tsc -b && vite build
+
+vite v5.4.11 building for production...
+transforming...
+✓ 32 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.42 kB │ gzip:  0.28 kB
+dist/assets/index-DCV_EuUL.css    1.15 kB │ gzip:  0.51 kB
+dist/assets/index-BrKVYda4.js   148.76 kB │ gzip: 47.95 kB
+✓ built in 967ms
+frontend_build_exit=0

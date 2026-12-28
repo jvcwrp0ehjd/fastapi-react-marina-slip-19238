@@ -1,0 +1,33 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Remove DATABASE_URL to run the app on its local SQLite file,
+      # which is the deterministic offline mode the verifier exercises.
+      DATABASE_URL: postgresql://marina:${MARINA_DB_PASSWORD:-marina}@db:5432/marina
+      MARINA_DB: /data/marina.db
+    volumes:
+      - app-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: marina
+      POSTGRES_PASSWORD: ${MARINA_DB_PASSWORD:-marina}
+      POSTGRES_DB: marina
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./workspace/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marina -d marina"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  app-data:
+  db-data:

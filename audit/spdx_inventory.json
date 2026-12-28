@@ -1,0 +1,123 @@
+{
+  "generated_by": "verifier/compliance_scan.py",
+  "seed": 519238,
+  "dependencies": [
+    {
+      "name": "python",
+      "version": "3.12",
+      "license": "PSF-2.0",
+      "use": "runtime"
+    },
+    {
+      "name": "fastapi",
+      "version": "0.115.6",
+      "license": "MIT",
+      "use": "backend framework"
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.32.1",
+      "license": "BSD-3-Clause",
+      "use": "ASGI server"
+    },
+    {
+      "name": "pydantic",
+      "version": "2.10.3",
+      "license": "MIT",
+      "use": "validation"
+    },
+    {
+      "name": "starlette",
+      "version": "0.41.3",
+      "license": "BSD-3-Clause",
+      "use": "fastapi dependency"
+    },
+    {
+      "name": "anyio",
+      "version": "4.7.0",
+      "license": "MIT",
+      "use": "starlette dependency"
+    },
+    {
+      "name": "click",
+      "version": "8.1.7",
+      "license": "BSD-3-Clause",
+      "use": "uvicorn dependency"
+    },
+    {
+      "name": "h11",
+      "version": "0.14.0",
+      "license": "MIT",
+      "use": "uvicorn dependency"
+    },
+    {
+      "name": "pg8000",
+      "version": "1.31.5",
+      "license": "BSD-3-Clause",
+      "use": "PostgreSQL driver"
+    },
+    {
+      "name": "react",
+      "version": "18.3.1",
+      "license": "MIT",
+      "use": "frontend"
+    },
+    {
+      "name": "react-dom",
+      "version": "18.3.1",
+      "license": "MIT",
+      "use": "frontend"
+    },
+    {
+      "name": "vite",
+      "version": "5.4.11",
+      "license": "MIT",
+      "use": "frontend build"
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "version": "4.3.4",
+      "license": "MIT",
+      "use": "frontend build"
+    },
+    {
+      "name": "typescript",
+      "version": "5.6.3",
+      "license": "Apache-2.0",
+      "use": "frontend build"
+    },
+    {
+      "name": "@types/react",
+      "version": "18.3.12",
+      "license": "MIT",
+      "use": "frontend types"
+    },
+    {
+      "name": "@types/react-dom",
+      "version": "18.3.1",
+      "license": "MIT",
+      "use": "frontend types"
+    },
+    {
+      "name": "node",
+      "version": "22",
+      "license": "MIT",
+      "use": "frontend build runtime"
+    },
+    {
+      "name": "postgresql",
+      "version": "16",
+      "license": "PostgreSQL",
+      "use": "database image"
+    },
+    {
+      "name": "this package",
+      "version": "1.0.0",
+      "license": "MIT",
+      "use": "original task code"
+    }
+  ],
+  "copyleft_dependency_count": 0,
+  "files_scanned": 34,
+  "secret_or_pii_hits": []
+}
