@@ -1,0 +1,33 @@
+checks:
+  - id: compliance-and-spdx
+    weight: 1.0
+    command: "python3 -B verifier/compliance_scan.py --out-dir /tmp/marina-compliance-check"
+    path: verifier/compliance_scan.py
+  - id: package-shape
+    weight: 1.0
+    command: "python3 -B verifier/package_stats.py"
+    path: verifier/package_stats.py
+  - id: patches-apply-cleanly
+    weight: 1.0
+    command: "git apply --check solution/reference.patch && git apply --check solution/alt_impl.patch"
+    path: solution/reference.patch
+  - id: baseline-fails-verifier
+    weight: 1.0
+    command: "bash -c 'if bash verifier/run_verifier.sh nop >/tmp/marina-nop-check.log 2>&1; then exit 1; else exit 0; fi'"
+    path: verifier/run_verifier.sh
+  - id: reference-passes-verifier
+    weight: 1.0
+    command: "bash verifier/run_verifier.sh reference"
+    path: solution/reference.patch
+  - id: alternative-passes-verifier
+    weight: 1.0
+    command: "bash verifier/run_verifier.sh alt"
+    path: solution/alt_impl.patch
+  - id: negative-controls-rejected
+    weight: 1.0
+    command: "python3 -B verifier/negative_controls.py"
+    path: verifier/negative_controls.py
+  - id: checksum-manifest
+    weight: 1.0
+    command: "sha256sum -c audit/SHA256SUMS"
+    path: audit/SHA256SUMS

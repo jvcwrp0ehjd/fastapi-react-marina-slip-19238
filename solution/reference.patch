@@ -1,55 +1,34 @@
-diff -ruN baseline/workspace/backend/marina_service.py reference/workspace/backend/marina_service.py
---- baseline/workspace/backend/marina_service.py	2026-12-28 17:45:25.801722774 +0000
-+++ reference/workspace/backend/marina_service.py	2026-12-28 17:44:02.472014656 +0000
-@@ -1,37 +1,108 @@
--"""Baseline marina service: catalog reads only.
-+"""Reference marina booking service.
- 
--The booking feature set (vessel fit, overlap guard, seasonal pricing,
--atomic harbor credit debit, late cancel ledger, statements) is the task
--to implement. Those entry points currently return HTTP 501.
-+Rules implemented here, exactly as specified in instruction.md:
-+vessel fit gating (422), half open interval overlap guard (409),
-+seasonal dockage plus 30A/50A shore power pricing with Decimal math,
-+atomic harbor credit debit that cannot overdraw, a 24 hour late cancel
-+fee recorded as immutable ledger rows, and monthly statements whose
-+sums reconcile with the ledger and the stored balance.
- """
--from decimal import Decimal
+diff --git a/workspace/backend/booking.py b/workspace/backend/booking.py
+new file mode 100644
+index 0000000..ab9e1b0
+--- /dev/null
++++ b/workspace/backend/booking.py
+@@ -0,0 +1,389 @@
++"""Reservation feature implementation.
++
++Implements the contract in instruction.md: vessel fit gating with
++422 responses, half open interval overlap protection with 409
++responses, seasonal dockage plus shore power pricing in exact decimal
++money, a guarded balance debit inside the booking transaction, late
++cancel fees recorded as new ledger rows, and monthly statements that
++reconcile with the ledger.
++"""
 +import math
-+from datetime import datetime, timedelta, timezone
-+from decimal import Decimal, ROUND_HALF_UP
- 
- from .errors import ApiError
- from .store import Conn
- 
++from datetime import timedelta
++from decimal import Decimal
++
++from .errors import ApiError, conflict, invalid, not_found
++from .money import decimal_to_cents, format_cents
++from .serialization import ledger_entry_view, reservation_view, slip_view
++from .timeutil import format_datetime, parse_datetime, parse_month, utc_now
++from .validation import float_field, int_field, require_mapping, text_field
++
 +PEAK_RATE = Decimal("4.20")
 +SHOULDER_RATE = Decimal("3.10")
-+OFF_RATE = Decimal("2.20")
++OFF_SEASON_RATE = Decimal("2.20")
 +POWER_RATES = {0: Decimal("0.00"), 30: Decimal("8.00"), 50: Decimal("14.50")}
 +LATE_CANCEL_FRACTION = Decimal("0.25")
-+CENT = Decimal("0.01")
-+
- 
- def money(cents):
--    return str((Decimal(cents) / Decimal(100)).quantize(Decimal("0.01")))
-+    return str((Decimal(cents) / Decimal(100)).quantize(CENT))
-+
-+
-+def to_cents(amount):
-+    return int(amount.quantize(CENT, rounding=ROUND_HALF_UP) * 100)
-+
-+
-+def parse_dt(value, field):
-+    if not value or not isinstance(value, str):
-+        raise ApiError(422, "invalid_datetime", field + " is required as ISO datetime")
-+    try:
-+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-+    except ValueError:
-+        raise ApiError(422, "invalid_datetime", field + " is not a valid ISO datetime")
-+    if parsed.tzinfo is not None:
-+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-+    return parsed
++LATE_CANCEL_WINDOW = timedelta(hours=24)
 +
 +
 +def season_rate(month):
@@ -57,536 +36,510 @@ diff -ruN baseline/workspace/backend/marina_service.py reference/workspace/backe
 +        return PEAK_RATE
 +    if month in (4, 5, 9, 10):
 +        return SHOULDER_RATE
-+    return OFF_RATE
++    return OFF_SEASON_RATE
 +
 +
 +def quote(length_m, power_amps, arrive, depart):
 +    seconds = (depart - arrive).total_seconds()
 +    nights = max(1, math.ceil(seconds / 86400))
 +    dockage = Decimal("0")
-+    for i in range(nights):
-+        dockage += Decimal(str(length_m)) * season_rate((arrive + timedelta(days=i)).month)
++    for offset in range(nights):
++        night_start = arrive + timedelta(days=offset)
++        dockage += Decimal(str(length_m)) * season_rate(night_start.month)
 +    power = POWER_RATES[power_amps] * nights
-+    return nights, to_cents(dockage), to_cents(power)
++    return nights, decimal_to_cents(dockage), decimal_to_cents(power)
 +
 +
 +def vessel_fits(slip, dims):
 +    return (
-+        dims["length_m"] <= slip["max_length_m"]
-+        and dims["beam_m"] <= slip["max_beam_m"]
-+        and dims["draft_m"] <= slip["max_draft_m"]
-+        and dims["power_amps"] <= slip["power_amps"]
++        dims["length_m"] <= float(slip["max_length_m"])
++        and dims["beam_m"] <= float(slip["max_beam_m"])
++        and dims["draft_m"] <= float(slip["max_draft_m"])
++        and dims["power_amps"] <= int(slip["power_amps"])
 +    )
 +
 +
 +def debit_atomically(conn, owner_id, total_cents):
-+    """Single guarded UPDATE: the debit lands only if funds cover it."""
-+    cur = conn.execute(
++    """Debit only when the balance covers the total, in one update."""
++    cursor = conn.execute(
 +        "UPDATE owners SET balance_cents = balance_cents - ?,"
 +        " version = version + 1 WHERE id = ? AND balance_cents >= ?",
 +        (total_cents, owner_id, total_cents),
 +    )
-+    return cur.rowcount == 1
- 
- 
- def slip_view(row):
--    return {
--        "id": row["id"],
--        "code": row["code"],
--        "dock": row["dock"],
--        "max_length_m": row["max_length_m"],
--        "max_beam_m": row["max_beam_m"],
--        "max_draft_m": row["max_draft_m"],
--        "power_amps": row["power_amps"],
--    }
-+    return {k: row[k] for k in
-+            ("id", "code", "dock", "max_length_m", "max_beam_m", "max_draft_m", "power_amps")}
- 
- 
- def owner_view(row):
-+    return {"id": row["id"], "display_name": row["display_name"],
-+            "balance": money(row["balance_cents"]), "balance_cents": row["balance_cents"]}
++    return cursor.rowcount == 1
 +
 +
-+def reservation_view(row):
-     return {
--        "id": row["id"],
--        "display_name": row["display_name"],
--        "balance": money(row["balance_cents"]),
--        "balance_cents": row["balance_cents"],
-+        "id": row["id"], "slip_id": row["slip_id"], "owner_id": row["owner_id"],
-+        "vessel_name": row["vessel_name"],
-+        "vessel_length_m": row["vessel_length_m"],
-+        "vessel_beam_m": row["vessel_beam_m"],
-+        "vessel_draft_m": row["vessel_draft_m"],
-+        "power_amps": row["power_amps"],
-+        "arrive_at": row["arrive_at"], "depart_at": row["depart_at"],
-+        "nights": row["nights"],
-+        "dockage_fee": money(row["dockage_cents"]),
-+        "shore_power_fee": money(row["power_cents"]),
-+        "total": money(row["total_cents"]), "total_cents": row["total_cents"],
-+        "status": row["status"],
-     }
- 
- 
-@@ -61,29 +132,219 @@
-     def get_owner(self, owner_id):
-         conn = self._conn()
-         try:
--            row = conn.execute(
--                "SELECT * FROM owners WHERE id = ?", (owner_id,)
--            ).fetchone()
-+            row = conn.execute("SELECT * FROM owners WHERE id = ?", (owner_id,)).fetchone()
-             if row is None:
-                 raise ApiError(404, "owner_not_found", "owner not found")
-             return owner_view(row)
-         finally:
-             conn.close()
- 
--    def _not_built(self):
--        raise ApiError(501, "feature_not_implemented", "booking feature not implemented yet")
--
-     def availability(self, slip_id, arrive_at, depart_at):
--        self._not_built()
-+        arrive = parse_dt(arrive_at, "arrive_at")
-+        depart = parse_dt(depart_at, "depart_at")
++def parse_booking(payload):
++    payload = require_mapping(payload)
++    arrive = parse_datetime(payload.get("arrive_at"), "arrive_at")
++    depart = parse_datetime(payload.get("depart_at"), "depart_at")
++    if depart <= arrive:
++        raise invalid("invalid_range", "depart_at must be after arrive_at")
++    dims = {
++        "length_m": float_field(payload, "vessel_length_m"),
++        "beam_m": float_field(payload, "vessel_beam_m"),
++        "draft_m": float_field(payload, "vessel_draft_m"),
++        "power_amps": int_field(payload, "power_amps", required=False, default=0),
++    }
++    if dims["length_m"] <= 0 or dims["beam_m"] <= 0 or dims["draft_m"] <= 0:
++        raise invalid(
++            "invalid_dimensions", "vessel dimensions must be positive"
++        )
++    if dims["power_amps"] not in POWER_RATES:
++        raise invalid("invalid_power", "power_amps must be 0, 30 or 50")
++    now = (
++        parse_datetime(payload["now"], "now") if payload.get("now") else utc_now()
++    )
++    return {
++        "owner_id": int_field(payload, "owner_id"),
++        "slip_id": int_field(payload, "slip_id"),
++        "vessel_name": text_field(
++            payload, "vessel_name", default="Synthetic Vessel"
++        )
++        or "Synthetic Vessel",
++        "dims": dims,
++        "arrive": arrive,
++        "depart": depart,
++        "now": now,
++    }
++
++
++class BookingEngine:
++    def __init__(self, connect):
++        self._connect = connect
++
++    def availability(self, slip_id, arrive_at, depart_at):
++        arrive = parse_datetime(arrive_at, "arrive_at")
++        depart = parse_datetime(depart_at, "depart_at")
 +        if depart <= arrive:
-+            raise ApiError(422, "invalid_range", "depart_at must be after arrive_at")
-+        conn = self._conn()
++            raise invalid(
++                "invalid_range", "depart_at must be after arrive_at"
++            )
++        conn = self._connect()
 +        try:
-+            slip = conn.execute("SELECT * FROM slips WHERE id = ?", (slip_id,)).fetchone()
++            slip = conn.execute(
++                "SELECT * FROM slips WHERE id = ?", (slip_id,)
++            ).fetchone()
 +            if slip is None:
-+                raise ApiError(404, "slip_not_found", "slip not found")
++                raise not_found("slip_not_found", "slip not found")
 +            rows = conn.execute(
 +                "SELECT * FROM reservations WHERE slip_id = ?"
-+                " AND status = 'confirmed' AND arrive_at < ? AND depart_at > ?"
-+                " ORDER BY arrive_at",
-+                (slip_id, depart.isoformat(), arrive.isoformat()),
++                " AND status = 'confirmed' AND arrive_at < ?"
++                " AND depart_at > ? ORDER BY arrive_at, id",
++                (slip_id, format_datetime(depart), format_datetime(arrive)),
 +            ).fetchall()
-+            return {"slip": slip_view(slip), "available": len(rows) == 0,
-+                    "conflicts": [reservation_view(r) for r in rows]}
++            return {
++                "slip": slip_view(slip),
++                "available": len(rows) == 0,
++                "conflicts": [reservation_view(row) for row in rows],
++            }
 +        finally:
 +            conn.close()
- 
-     def create_reservation(self, payload):
--        self._not_built()
-+        arrive = parse_dt(payload.get("arrive_at"), "arrive_at")
-+        depart = parse_dt(payload.get("depart_at"), "depart_at")
-+        if depart <= arrive:
-+            raise ApiError(422, "invalid_range", "depart_at must be after arrive_at")
-+        try:
-+            dims = {
-+                "length_m": float(payload["vessel_length_m"]),
-+                "beam_m": float(payload["vessel_beam_m"]),
-+                "draft_m": float(payload["vessel_draft_m"]),
-+                "power_amps": int(payload.get("power_amps", 0)),
-+            }
-+            owner_id = int(payload["owner_id"])
-+            slip_id = int(payload["slip_id"])
-+        except (KeyError, TypeError, ValueError):
-+            raise ApiError(422, "invalid_booking", "missing or invalid booking fields")
-+        if dims["length_m"] <= 0 or dims["beam_m"] <= 0 or dims["draft_m"] <= 0:
-+            raise ApiError(422, "invalid_dimensions", "vessel dimensions must be positive")
-+        if dims["power_amps"] not in POWER_RATES:
-+            raise ApiError(422, "invalid_power", "power_amps must be 0, 30 or 50")
-+        vessel_name = str(payload.get("vessel_name") or "Synthetic Vessel")
-+        now = (parse_dt(payload["now"], "now") if payload.get("now")
-+               else datetime.now(timezone.utc).replace(tzinfo=None))
-+        conn = self._conn()
++
++    def create_reservation(self, payload):
++        booking = parse_booking(payload)
++        dims = booking["dims"]
++        arrive = booking["arrive"]
++        depart = booking["depart"]
++        now = booking["now"]
++        conn = self._connect()
 +        try:
 +            conn.begin_write()
-+            slip = conn.execute("SELECT * FROM slips WHERE id = ?", (slip_id,)).fetchone()
++            slip = conn.execute(
++                "SELECT * FROM slips WHERE id = ?", (booking["slip_id"],)
++            ).fetchone()
 +            if slip is None:
-+                raise ApiError(404, "slip_not_found", "slip not found")
-+            owner = conn.execute("SELECT * FROM owners WHERE id = ?", (owner_id,)).fetchone()
++                raise not_found("slip_not_found", "slip not found")
++            owner = conn.execute(
++                "SELECT * FROM owners WHERE id = ?", (booking["owner_id"],)
++            ).fetchone()
 +            if owner is None:
-+                raise ApiError(404, "owner_not_found", "owner not found")
++                raise not_found("owner_not_found", "owner not found")
 +            if not vessel_fits(slip, dims):
-+                raise ApiError(422, "vessel_does_not_fit",
-+                               "vessel length, beam, draft or shore power exceeds slip limits")
++                raise ApiError(
++                    422,
++                    "vessel_does_not_fit",
++                    "vessel length, beam, draft or shore power exceeds"
++                    " slip limits",
++                )
 +            overlapping = conn.execute(
 +                "SELECT id FROM reservations WHERE slip_id = ?"
-+                " AND status = 'confirmed' AND arrive_at < ? AND depart_at > ?",
-+                (slip_id, depart.isoformat(), arrive.isoformat()),
++                " AND status = 'confirmed' AND arrive_at < ?"
++                " AND depart_at > ?",
++                (
++                    booking["slip_id"],
++                    format_datetime(depart),
++                    format_datetime(arrive),
++                ),
 +            ).fetchall()
 +            if overlapping:
-+                raise ApiError(409, "slip_overlap", "slip already booked for part of that stay")
++                raise conflict(
++                    "slip_overlap",
++                    "slip already booked for part of that stay",
++                )
 +            nights, dockage_cents, power_cents = quote(
-+                dims["length_m"], dims["power_amps"], arrive, depart)
++                dims["length_m"], dims["power_amps"], arrive, depart
++            )
 +            total_cents = dockage_cents + power_cents
-+            debited = debit_atomically(conn, owner_id, total_cents)
++            debited = debit_atomically(conn, booking["owner_id"], total_cents)
 +            if not debited:
-+                raise ApiError(402, "insufficient_credit", "harbor credit balance is too low")
++                raise ApiError(
++                    402,
++                    "insufficient_credit",
++                    "harbor credit balance is too low",
++                )
 +            reservation_id = conn.insert_id(
 +                "INSERT INTO reservations (slip_id, owner_id, vessel_name,"
-+                " vessel_length_m, vessel_beam_m, vessel_draft_m, power_amps,"
-+                " arrive_at, depart_at, nights, dockage_cents, power_cents,"
-+                " total_cents, status, created_at)"
-+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?)",
-+                (slip_id, owner_id, vessel_name, dims["length_m"], dims["beam_m"],
-+                 dims["draft_m"], dims["power_amps"], arrive.isoformat(),
-+                 depart.isoformat(), nights, dockage_cents, power_cents,
-+                 total_cents, now.isoformat()),
++                " vessel_length_m, vessel_beam_m, vessel_draft_m,"
++                " power_amps, arrive_at, depart_at, nights, dockage_cents,"
++                " power_cents, total_cents, status, created_at)"
++                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
++                " 'confirmed', ?)",
++                (
++                    booking["slip_id"],
++                    booking["owner_id"],
++                    booking["vessel_name"],
++                    dims["length_m"],
++                    dims["beam_m"],
++                    dims["draft_m"],
++                    dims["power_amps"],
++                    format_datetime(arrive),
++                    format_datetime(depart),
++                    nights,
++                    dockage_cents,
++                    power_cents,
++                    total_cents,
++                    format_datetime(now),
++                ),
 +            )
-+            balance_after = conn.execute(
-+                "SELECT balance_cents FROM owners WHERE id = ?", (owner_id,)
-+            ).fetchone()["balance_cents"]
++            balance_after = int(
++                conn.execute(
++                    "SELECT balance_cents FROM owners WHERE id = ?",
++                    (booking["owner_id"],),
++                ).fetchone()["balance_cents"]
++            )
 +            conn.execute(
-+                "INSERT INTO ledger (owner_id, reservation_id, kind, amount_cents,"
-+                " balance_after_cents, created_at, memo)"
-+                " VALUES (?, ?, 'booking_debit', ?, ?, ?, 'wet slip and shore power booking')",
-+                (owner_id, reservation_id, -total_cents, balance_after, now.isoformat()),
++                "INSERT INTO ledger (owner_id, reservation_id, kind,"
++                " amount_cents, balance_after_cents, created_at, memo)"
++                " VALUES (?, ?, 'booking_debit', ?, ?, ?,"
++                " 'wet slip and shore power booking')",
++                (
++                    booking["owner_id"],
++                    reservation_id,
++                    -total_cents,
++                    balance_after,
++                    format_datetime(now),
++                ),
 +            )
 +            row = conn.execute(
-+                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)).fetchone()
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
 +            conn.commit()
 +            result = reservation_view(row)
-+            result["balance_after"] = money(balance_after)
++            result["balance_after"] = format_cents(balance_after)
 +            return result
 +        except Exception:
 +            conn.rollback()
 +            raise
 +        finally:
 +            conn.close()
- 
-     def get_reservation(self, reservation_id):
--        self._not_built()
-+        conn = self._conn()
++
++    def get_reservation(self, reservation_id):
++        conn = self._connect()
 +        try:
 +            row = conn.execute(
-+                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)).fetchone()
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
 +            if row is None:
-+                raise ApiError(404, "reservation_not_found", "reservation not found")
++                raise not_found(
++                    "reservation_not_found", "reservation not found"
++                )
 +            return reservation_view(row)
 +        finally:
 +            conn.close()
- 
-     def cancel_reservation(self, reservation_id, payload):
--        self._not_built()
-+        now = (parse_dt(payload["now"], "now") if payload.get("now")
-+               else datetime.now(timezone.utc).replace(tzinfo=None))
-+        conn = self._conn()
++
++    def cancel_reservation(self, reservation_id, payload):
++        payload = require_mapping(payload)
++        now = (
++            parse_datetime(payload["now"], "now")
++            if payload.get("now")
++            else utc_now()
++        )
++        conn = self._connect()
 +        try:
 +            conn.begin_write()
 +            row = conn.execute(
-+                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)).fetchone()
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
 +            if row is None:
-+                raise ApiError(404, "reservation_not_found", "reservation not found")
++                raise not_found(
++                    "reservation_not_found", "reservation not found"
++                )
 +            if row["status"] != "confirmed":
-+                raise ApiError(409, "not_cancellable",
-+                               "only a confirmed reservation can be cancelled")
-+            arrive = parse_dt(row["arrive_at"], "arrive_at")
-+            late = now >= arrive - timedelta(hours=24)
-+            total_cents = row["total_cents"]
-+            late_fee_cents = (to_cents(Decimal(total_cents) / 100 * LATE_CANCEL_FRACTION)
-+                              if late else 0)
-+            conn.execute("UPDATE reservations SET status = 'cancelled' WHERE id = ?",
-+                         (reservation_id,))
-+            owner_id = row["owner_id"]
-+            balance = conn.execute(
-+                "SELECT balance_cents FROM owners WHERE id = ?", (owner_id,)
-+            ).fetchone()["balance_cents"]
++                raise conflict(
++                    "not_cancellable",
++                    "only a confirmed reservation can be cancelled",
++                )
++            arrive = parse_datetime(row["arrive_at"], "arrive_at")
++            late = now >= arrive - LATE_CANCEL_WINDOW
++            total_cents = int(row["total_cents"])
++            late_fee_cents = (
++                decimal_to_cents(
++                    Decimal(total_cents) / Decimal(100) * LATE_CANCEL_FRACTION
++                )
++                if late
++                else 0
++            )
++            conn.execute(
++                "UPDATE reservations SET status = 'cancelled' WHERE id = ?",
++                (reservation_id,),
++            )
++            owner_id = int(row["owner_id"])
++            balance = int(
++                conn.execute(
++                    "SELECT balance_cents FROM owners WHERE id = ?",
++                    (owner_id,),
++                ).fetchone()["balance_cents"]
++            )
 +            balance += total_cents
 +            conn.execute(
-+                "INSERT INTO ledger (owner_id, reservation_id, kind, amount_cents,"
-+                " balance_after_cents, created_at, memo)"
-+                " VALUES (?, ?, 'cancel_refund', ?, ?, ?, 'cancellation refund')",
-+                (owner_id, reservation_id, total_cents, balance, now.isoformat()),
++                "INSERT INTO ledger (owner_id, reservation_id, kind,"
++                " amount_cents, balance_after_cents, created_at, memo)"
++                " VALUES (?, ?, 'cancel_refund', ?, ?, ?,"
++                " 'cancellation refund')",
++                (
++                    owner_id,
++                    reservation_id,
++                    total_cents,
++                    balance,
++                    format_datetime(now),
++                ),
 +            )
 +            if late_fee_cents > 0:
 +                balance -= late_fee_cents
 +                conn.execute(
-+                    "INSERT INTO ledger (owner_id, reservation_id, kind, amount_cents,"
-+                    " balance_after_cents, created_at, memo)"
++                    "INSERT INTO ledger (owner_id, reservation_id, kind,"
++                    " amount_cents, balance_after_cents, created_at, memo)"
 +                    " VALUES (?, ?, 'late_cancel_fee', ?, ?, ?,"
 +                    " 'cancelled within 24 hours of arrival')",
-+                    (owner_id, reservation_id, -late_fee_cents, balance, now.isoformat()),
++                    (
++                        owner_id,
++                        reservation_id,
++                        -late_fee_cents,
++                        balance,
++                        format_datetime(now),
++                    ),
 +                )
 +            conn.execute(
-+                "UPDATE owners SET balance_cents = ?, version = version + 1 WHERE id = ?",
++                "UPDATE owners SET balance_cents = ?,"
++                " version = version + 1 WHERE id = ?",
 +                (balance, owner_id),
 +            )
 +            updated = conn.execute(
-+                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)).fetchone()
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
 +            conn.commit()
 +            result = reservation_view(updated)
 +            result["late_cancel"] = late
-+            result["late_cancel_fee"] = money(late_fee_cents)
-+            result["refund"] = money(total_cents - late_fee_cents)
-+            result["balance_after"] = money(balance)
++            result["late_cancel_fee"] = format_cents(late_fee_cents)
++            result["refund"] = format_cents(total_cents - late_fee_cents)
++            result["balance_after"] = format_cents(balance)
 +            return result
 +        except Exception:
 +            conn.rollback()
 +            raise
 +        finally:
 +            conn.close()
- 
-     def statement(self, owner_id, month):
--        self._not_built()
-+        if not month or len(month) != 7 or month[4] != "-":
-+            raise ApiError(422, "invalid_month", "month must look like YYYY-MM")
-+        conn = self._conn()
++
++    def statement(self, owner_id, month):
++        month_text, start, end = parse_month(month)
++        conn = self._connect()
 +        try:
-+            owner = conn.execute("SELECT * FROM owners WHERE id = ?", (owner_id,)).fetchone()
++            owner = conn.execute(
++                "SELECT * FROM owners WHERE id = ?", (owner_id,)
++            ).fetchone()
 +            if owner is None:
-+                raise ApiError(404, "owner_not_found", "owner not found")
++                raise not_found("owner_not_found", "owner not found")
 +            rows = conn.execute(
 +                "SELECT * FROM ledger WHERE owner_id = ?"
-+                " AND substr(created_at, 1, 7) = ? ORDER BY id",
-+                (owner_id, month),
++                " AND created_at >= ? AND created_at < ? ORDER BY id",
++                (owner_id, format_datetime(start), format_datetime(end)),
 +            ).fetchall()
-+            entries = [{
-+                "id": r["id"], "reservation_id": r["reservation_id"], "kind": r["kind"],
-+                "amount": money(r["amount_cents"]), "amount_cents": r["amount_cents"],
-+                "balance_after": money(r["balance_after_cents"]),
-+                "created_at": r["created_at"], "memo": r["memo"],
-+            } for r in rows]
++            entries = [ledger_entry_view(row) for row in rows]
 +            by_kind = {}
-+            for r in rows:
-+                by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + r["amount_cents"]
-+            month_total = sum(r["amount_cents"] for r in rows)
-+            all_time = conn.execute(
-+                "SELECT COALESCE(SUM(amount_cents), 0) AS s FROM ledger WHERE owner_id = ?",
-+                (owner_id,),
-+            ).fetchone()["s"]
++            for row in rows:
++                kind = row["kind"]
++                by_kind[kind] = by_kind.get(kind, 0) + int(row["amount_cents"])
++            month_total = sum(int(row["amount_cents"]) for row in rows)
++            all_time = int(
++                conn.execute(
++                    "SELECT COALESCE(SUM(amount_cents), 0) AS s"
++                    " FROM ledger WHERE owner_id = ?",
++                    (owner_id,),
++                ).fetchone()["s"]
++            )
++            balance_cents = int(owner["balance_cents"])
 +            return {
-+                "owner_id": owner_id, "month": month, "entries": entries,
++                "owner_id": owner_id,
++                "month": month_text,
++                "entries": entries,
 +                "totals_by_kind_cents": by_kind,
-+                "month_total": money(month_total), "month_total_cents": month_total,
-+                "balance": money(owner["balance_cents"]),
-+                "balance_cents": owner["balance_cents"],
++                "month_total": format_cents(month_total),
++                "month_total_cents": month_total,
++                "balance": format_cents(balance_cents),
++                "balance_cents": balance_cents,
 +                "all_time_ledger_sum_cents": all_time,
-+                "ledger_matches_balance": all_time == owner["balance_cents"],
++                "ledger_matches_balance": all_time == balance_cents,
 +            }
 +        finally:
 +            conn.close()
-diff -ruN baseline/workspace/frontend/src/App.tsx reference/workspace/frontend/src/App.tsx
---- baseline/workspace/frontend/src/App.tsx	2026-12-28 17:45:25.803321765 +0000
-+++ reference/workspace/frontend/src/App.tsx	2026-12-28 17:44:12.501014617 +0000
-@@ -1,43 +1,184 @@
--import { useEffect, useState } from "react";
+diff --git a/workspace/backend/marina_service.py b/workspace/backend/marina_service.py
+index 248e469..3af93e0 100644
+--- a/workspace/backend/marina_service.py
++++ b/workspace/backend/marina_service.py
+@@ -1,15 +1,16 @@
+ """Marina service layer.
+ 
+-The baseline serves the slip catalog, dock summary, owner reads and
+-health reporting. Reservation endpoints exist in the route table and
+-answer 501 until the reservation feature is implemented.
++Catalog, dock summary, owner reads and health reporting live here.
++Reservation behaviour is delegated to the booking engine so the HTTP
++contract and the money rules stay in one focused module.
+ """
+ import copy
+ 
++from .booking import BookingEngine
+ from .cache import CatalogCache
+ from .catalog import build_catalog, build_summary, filter_slips
+ from .config import load_settings
+-from .errors import invalid, not_found, not_implemented
++from .errors import invalid, not_found
+ from .health import deep_health, shallow_health
+ from .observability import RequestMetrics
+ from .pagination import page_payload, parse_page
+@@ -27,6 +28,7 @@ class MarinaService:
+         self.db_path = db_path or self.settings.sqlite_path
+         self.cache = cache or CatalogCache(self.settings)
+         self.metrics = metrics or RequestMetrics()
++        self.booking = BookingEngine(self._conn)
+ 
+     def _conn(self):
+         return Conn(self.db_path, settings=self.settings)
+@@ -133,16 +135,20 @@ class MarinaService:
+         return self._read(work)
+ 
+     def availability(self, slip_id, arrive_at, depart_at):
+-        raise not_implemented("slip availability")
++        return self.booking.availability(slip_id, arrive_at, depart_at)
+ 
+     def create_reservation(self, payload):
+-        raise not_implemented("reservation booking")
++        result = self.booking.create_reservation(payload)
++        self.cache.invalidate(CATALOG_CACHE_KEY)
++        return result
+ 
+     def get_reservation(self, reservation_id):
+-        raise not_implemented("reservation lookup")
++        return self.booking.get_reservation(reservation_id)
+ 
+     def cancel_reservation(self, reservation_id, payload):
+-        raise not_implemented("reservation cancellation")
++        result = self.booking.cancel_reservation(reservation_id, payload)
++        self.cache.invalidate(CATALOG_CACHE_KEY)
++        return result
+ 
+     def statement(self, owner_id, month):
+-        raise not_implemented("monthly statement")
++        return self.booking.statement(owner_id, month)
+diff --git a/workspace/frontend/src/App.tsx b/workspace/frontend/src/App.tsx
+index 8c531c4..bd30e51 100644
+--- a/workspace/frontend/src/App.tsx
++++ b/workspace/frontend/src/App.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useMemo, useState } from "react";
 +import { useCallback, useEffect, useMemo, useState } from "react";
-+// @ts-ignore plain JS helper shared with the offline Node UI tests
-+import { estimateFee, formatMoney, statementTotalCents, vesselFits } from "./bookingLogic.js";
- 
- type Slip = {
--  id: number;
--  code: string;
--  dock: string;
--  max_length_m: number;
--  max_beam_m: number;
--  max_draft_m: number;
--  power_amps: number;
-+  id: number; code: string; dock: string;
-+  max_length_m: number; max_beam_m: number; max_draft_m: number; power_amps: number;
- };
- 
-+type Statement = {
-+  month: string; balance: string; month_total: string;
-+  entries: Array<{ id: number; kind: string; amount: string; amount_cents: number; created_at: string }>;
-+};
-+
-+async function api(path: string, options?: RequestInit) {
-+  const response = await fetch(path, {
-+    headers: { "Content-Type": "application/json" },
-+    ...options,
-+  });
-+  const data = await response.json().catch(() => ({}));
-+  if (!response.ok) {
-+    throw new Error(data.detail || "Request failed with status " + response.status);
-+  }
-+  return data;
-+}
-+
- export default function App() {
-   const [slips, setSlips] = useState<Slip[]>([]);
-+  const [selected, setSelected] = useState<number>(1);
-+  const [ownerId, setOwnerId] = useState(1);
-+  const [balance, setBalance] = useState("");
-+  const [vesselName, setVesselName] = useState("Synthetic Vessel Demo");
-+  const [lengthM, setLengthM] = useState(10);
-+  const [beamM, setBeamM] = useState(3.5);
-+  const [draftM, setDraftM] = useState(1.8);
-+  const [powerAmps, setPowerAmps] = useState(50);
-+  const [arriveAt, setArriveAt] = useState("2026-07-10T12:00");
-+  const [departAt, setDepartAt] = useState("2026-07-12T12:00");
-+  const [reservationId, setReservationId] = useState("");
-+  const [month, setMonth] = useState("2026-07");
-+  const [statement, setStatement] = useState<Statement | null>(null);
-+  const [notice, setNotice] = useState("");
+ import {
+   errorMessage,
+   fetchCatalogSummary,
+@@ -6,11 +6,13 @@ import {
+   fetchSlips,
+ } from "./api";
+ import AlertBanner from "./components/AlertBanner";
++import BookingPanel from "./components/BookingPanel";
+ import CatalogSummary from "./components/CatalogSummary";
+ import DockFilter from "./components/DockFilter";
+ import HealthBadge from "./components/HealthBadge";
+ import OwnerPanel from "./components/OwnerPanel";
+ import SlipGrid from "./components/SlipGrid";
++import StatementPanel from "./components/StatementPanel";
+ import type {
+   CatalogSummary as Summary,
+   Health,
+@@ -26,6 +28,14 @@ export default function App() {
+   const [minPower, setMinPower] = useState(0);
    const [error, setError] = useState("");
- 
-+  const loadBalance = useCallback(async () => {
-+    try {
-+      const owner = await api("/owners/" + ownerId);
-+      setBalance(owner.balance);
-+    } catch {
-+      setBalance("");
-+    }
-+  }, [ownerId]);
-+
-   useEffect(() => {
--    fetch("/slips")
--      .then((r) => r.json())
--      .then((data) => setSlips(data.slips ?? []))
--      .catch(() => setError("Could not load the slip catalog."));
-+    api("/slips").then((data) => setSlips(data.slips ?? [])).catch((e) => setError(String(e.message || e)));
-   }, []);
-+  useEffect(() => { loadBalance(); }, [loadBalance]);
-+
-+  const vessel = { lengthM, beamM, draftM, powerAmps };
-+  const estimate = useMemo(
-+    () => estimateFee({ lengthM, powerAmps, arriveAt, departAt }),
-+    [lengthM, powerAmps, arriveAt, departAt],
+   const [loading, setLoading] = useState(true);
++  const [fitBySlipId, setFitBySlipId] = useState<Record<
++    number,
++    boolean
++  > | null>(null);
++  const handleFitChange = useCallback(
++    (fit: Record<number, boolean>) => setFitBySlipId(fit),
++    [],
 +  );
-+
-+  async function book() {
-+    setError(""); setNotice("");
-+    try {
-+      const created = await api("/reservations", {
-+        method: "POST",
-+        body: JSON.stringify({
-+          owner_id: ownerId, slip_id: selected, vessel_name: vesselName,
-+          vessel_length_m: lengthM, vessel_beam_m: beamM, vessel_draft_m: draftM,
-+          power_amps: powerAmps,
-+          arrive_at: arriveAt + ":00", depart_at: departAt + ":00",
-+        }),
-+      });
-+      setReservationId(String(created.id));
-+      setNotice("Booked slip for " + created.nights + " nights, total " + created.total +
-+        " harbor credits. Balance after: " + created.balance_after);
-+      await loadBalance();
-+    } catch (e) {
-+      setError(String((e as Error).message || e));
-+    }
-+  }
-+
-+  async function cancel() {
-+    setError(""); setNotice("");
-+    try {
-+      const cancelled = await api("/reservations/" + reservationId + "/cancel", {
-+        method: "POST", body: JSON.stringify({}),
-+      });
-+      setNotice("Cancelled. Refund " + cancelled.refund +
-+        (cancelled.late_cancel ? ", late cancel fee " + cancelled.late_cancel_fee : "") +
-+        ". Balance after: " + cancelled.balance_after);
-+      await loadBalance();
-+    } catch (e) {
-+      setError(String((e as Error).message || e));
-+    }
-+  }
-+
-+  async function loadStatement() {
-+    setError("");
-+    try {
-+      setStatement(await api("/owners/" + ownerId + "/statement?month=" + month));
-+    } catch (e) {
-+      setError(String((e as Error).message || e));
-+    }
-+  }
  
-   return (
-     <main>
-       <h1>Community Marina</h1>
--      <p>Wet slip and shore power catalog. Online booking is not available yet.</p>
--      {error && <p className="alert-error">{error}</p>}
--      <div className="slip-grid">
--        {slips.map((slip) => (
--          <div key={slip.id} className="slip-card">
--            <strong>{slip.code}</strong>
--            <div>Dock {slip.dock}</div>
--            <div>
--              Up to {slip.max_length_m} m x {slip.max_beam_m} m, draft {slip.max_draft_m} m
--            </div>
--            <div>{slip.power_amps > 0 ? slip.power_amps + "A shore power" : "No shore power"}</div>
--          </div>
--        ))}
-+      <p>Pick a wet slip on the map, check the vessel fit and seasonal estimate, then book with harbor credit.</p>
-+      {error && <p className="alert-error" role="alert">{error}</p>}
-+      {notice && <p className="alert-ok" role="status">{notice}</p>}
-+
-+      <div className="slip-grid" aria-label="Slip map">
-+        {slips.map((slip) => {
-+          const fits = vesselFits(slip, vessel);
-+          return (
-+            <button key={slip.id} type="button"
-+              className={"slip-card" + (slip.id === selected ? " selected" : "") + (fits ? "" : " unfit")}
-+              onClick={() => setSelected(slip.id)}>
-+              <strong>{slip.code}</strong>
-+              <div>Dock {slip.dock}</div>
-+              <div>Up to {slip.max_length_m} m x {slip.max_beam_m} m, draft {slip.max_draft_m} m</div>
-+              <div>{slip.power_amps > 0 ? slip.power_amps + "A shore power" : "No shore power"}</div>
-+              <div>{fits ? "Fits your vessel" : "Too small or underpowered"}</div>
-+            </button>
-+          );
-+        })}
-       </div>
-+
-+      <section className="panel">
-+        <h2>Book a stay</h2>
-+        <form className="grid" onSubmit={(e) => { e.preventDefault(); book(); }}>
-+          <label>Owner id<input type="number" value={ownerId} onChange={(e) => setOwnerId(Number(e.target.value))} /></label>
-+          <label>Harbor credit balance<input value={balance} readOnly /></label>
-+          <label>Vessel name<input value={vesselName} onChange={(e) => setVesselName(e.target.value)} /></label>
-+          <label>Length (m)<input type="number" step="0.1" value={lengthM} onChange={(e) => setLengthM(Number(e.target.value))} /></label>
-+          <label>Beam (m)<input type="number" step="0.1" value={beamM} onChange={(e) => setBeamM(Number(e.target.value))} /></label>
-+          <label>Draft (m)<input type="number" step="0.1" value={draftM} onChange={(e) => setDraftM(Number(e.target.value))} /></label>
-+          <label>Shore power
-+            <select value={powerAmps} onChange={(e) => setPowerAmps(Number(e.target.value))}>
-+              <option value={0}>None</option><option value={30}>30A</option><option value={50}>50A</option>
-+            </select>
-+          </label>
-+          <label>Arrive<input type="datetime-local" value={arriveAt} onChange={(e) => setArriveAt(e.target.value)} /></label>
-+          <label>Depart<input type="datetime-local" value={departAt} onChange={(e) => setDepartAt(e.target.value)} /></label>
-+        </form>
-+        <p>Estimate for {estimate.nights} nights: dockage {formatMoney(estimate.dockageCents)},
-+          shore power {formatMoney(estimate.powerCents)}, total {formatMoney(estimate.totalCents)} harbor credits.
-+          Cancelling within 24 hours of arrival keeps a 25 percent fee.</p>
-+        <button className="primary" type="button" onClick={book}>Book selected slip</button>
-+      </section>
-+
-+      <section className="panel">
-+        <h2>Cancel a stay</h2>
-+        <label>Reservation id<input value={reservationId} onChange={(e) => setReservationId(e.target.value)} /></label>
-+        <button className="primary" type="button" onClick={cancel}>Cancel reservation</button>
-+      </section>
-+
-+      <section className="panel">
-+        <h2>Monthly statement</h2>
-+        <label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
-+        <button className="primary" type="button" onClick={loadStatement}>Load statement</button>
-+        {statement && (
-+          <div>
-+            <p>Month total {statement.month_total}, current balance {statement.balance},
-+              entries sum {formatMoney(statementTotalCents(statement.entries))}.</p>
-+            <table>
-+              <thead><tr><th>When</th><th>Kind</th><th>Amount</th></tr></thead>
-+              <tbody>
-+                {statement.entries.map((entry) => (
-+                  <tr key={entry.id}><td>{entry.created_at}</td><td>{entry.kind}</td><td>{entry.amount}</td></tr>
-+                ))}
-+              </tbody>
-+            </table>
-+          </div>
-+        )}
-+      </section>
+   useEffect(() => {
+     let cancelled = false;
+@@ -81,8 +91,7 @@ export default function App() {
+         <div>
+           <h1>Community Marina</h1>
+           <p>
+-            Wet slip and shore power catalog. Online booking is not available
+-            yet.
++            Reserve a wet slip with shore power, paid from harbor credits.
+           </p>
+         </div>
+         <HealthBadge health={health} loading={loading} />
+@@ -104,7 +113,7 @@ export default function App() {
+           <SlipGrid
+             slips={visibleSlips}
+             selectedSlipId={selectedSlip ? selectedSlip.id : null}
+-            fitBySlipId={null}
++            fitBySlipId={fitBySlipId}
+             onSelect={setSelectedSlip}
+           />
+         )}
+@@ -114,6 +123,13 @@ export default function App() {
+           </p>
+         )}
+       </section>
++      <BookingPanel
++        slips={slips}
++        selectedSlip={selectedSlip}
++        onSelectSlip={setSelectedSlip}
++        onFitChange={handleFitChange}
++      />
++      <StatementPanel />
+       <OwnerPanel />
      </main>
    );
- }
-diff -ruN baseline/workspace/frontend/src/bookingLogic.js reference/workspace/frontend/src/bookingLogic.js
---- baseline/workspace/frontend/src/bookingLogic.js	2026-12-28 17:45:25.803166932 +0000
-+++ reference/workspace/frontend/src/bookingLogic.js	2026-12-28 17:44:12.497014617 +0000
-@@ -1,9 +1,50 @@
+diff --git a/workspace/frontend/src/bookingLogic.js b/workspace/frontend/src/bookingLogic.js
+index 33f316e..7767529 100644
+--- a/workspace/frontend/src/bookingLogic.js
++++ b/workspace/frontend/src/bookingLogic.js
+@@ -1,6 +1,6 @@
  // Pure helpers shared by the React UI and the offline Node UI tests.
--// Baseline: only money formatting exists. Seasonal dockage estimation,
--// vessel fit checks and late cancel fee math are part of the task.
+-// Money formatting is available in the baseline catalog. The booking
+-// workflow adds its own estimate and fit helpers to this module.
 +// They mirror the server pricing rules so the slip map can estimate a
 +// stay before booking; the server remains the source of truth.
  
  export function formatMoney(cents) {
    const sign = cents < 0 ? "-" : "";
-   const abs = Math.abs(Math.round(cents));
-   return sign + Math.floor(abs / 100) + "." + String(abs % 100).padStart(2, "0");
+@@ -14,3 +14,51 @@ export function formatSignedMoney(cents) {
+   }
+   return formatMoney(cents);
  }
 +
 +export function seasonRateCentsPerMetre(month) {
@@ -600,14 +553,21 @@ diff -ruN baseline/workspace/frontend/src/bookingLogic.js reference/workspace/fr
 +export function estimateFee({ lengthM, powerAmps, arriveAt, departAt }) {
 +  const arrive = new Date(arriveAt);
 +  const depart = new Date(departAt);
-+  const nights = Math.max(1, Math.ceil((depart - arrive) / 86400000));
-+  let dockageCents = 0;
++  const seconds = (depart.getTime() - arrive.getTime()) / 1000;
++  const nights = Math.max(1, Math.ceil(seconds / 86400));
++  let dockage = 0;
 +  for (let i = 0; i < nights; i += 1) {
 +    const night = new Date(arrive.getTime() + i * 86400000);
-+    dockageCents += Math.round(lengthM * seasonRateCentsPerMetre(night.getUTCMonth() + 1));
++    dockage += lengthM * seasonRateCentsPerMetre(night.getUTCMonth() + 1);
 +  }
++  const dockageCents = Math.round(dockage);
 +  const powerCents = (POWER_RATE_CENTS[powerAmps] ?? 0) * nights;
-+  return { nights, dockageCents, powerCents, totalCents: dockageCents + powerCents };
++  return {
++    nights,
++    dockageCents,
++    powerCents,
++    totalCents: dockageCents + powerCents,
++  };
 +}
 +
 +export function vesselFits(slip, vessel) {
@@ -628,4 +588,426 @@ diff -ruN baseline/workspace/frontend/src/bookingLogic.js reference/workspace/fr
 +
 +export function statementTotalCents(entries) {
 +  return entries.reduce((sum, entry) => sum + entry.amount_cents, 0);
++}
+diff --git a/workspace/frontend/src/components/BookingPanel.tsx b/workspace/frontend/src/components/BookingPanel.tsx
+new file mode 100644
+index 0000000..c018994
+--- /dev/null
++++ b/workspace/frontend/src/components/BookingPanel.tsx
+@@ -0,0 +1,311 @@
++import { useEffect, useMemo, useState } from "react";
++import { cancelReservation, createReservation, errorMessage } from "../api";
++import { estimateFee, formatMoney, vesselFits } from "../bookingLogic.js";
++import { formatDateTime, toLocalInputValue } from "../format";
++import type { Reservation, Slip } from "../types";
++import AlertBanner from "./AlertBanner";
++
++type BookingPanelProps = {
++  slips: Slip[];
++  selectedSlip: Slip | null;
++  onSelectSlip: (slip: Slip) => void;
++  onFitChange: (fitBySlipId: Record<number, boolean>) => void;
++};
++
++type Estimate = {
++  nights: number;
++  dockageCents: number;
++  powerCents: number;
++  totalCents: number;
++};
++
++function defaultDates(): { arrive: string; depart: string } {
++  const arrive = new Date();
++  arrive.setDate(arrive.getDate() + 7);
++  arrive.setHours(12, 0, 0, 0);
++  const depart = new Date(arrive);
++  depart.setDate(depart.getDate() + 2);
++  return {
++    arrive: toLocalInputValue(arrive),
++    depart: toLocalInputValue(depart),
++  };
++}
++
++export default function BookingPanel({
++  slips,
++  selectedSlip,
++  onSelectSlip,
++  onFitChange,
++}: BookingPanelProps) {
++  const defaults = useMemo(defaultDates, []);
++  const [ownerId, setOwnerId] = useState("1");
++  const [vesselName, setVesselName] = useState("Synthetic Vessel");
++  const [lengthM, setLengthM] = useState("10");
++  const [beamM, setBeamM] = useState("3.5");
++  const [draftM, setDraftM] = useState("1.8");
++  const [powerAmps, setPowerAmps] = useState(50);
++  const [arriveAt, setArriveAt] = useState(defaults.arrive);
++  const [departAt, setDepartAt] = useState(defaults.depart);
++  const [cancelId, setCancelId] = useState("");
++  const [result, setResult] = useState<Reservation | null>(null);
++  const [error, setError] = useState("");
++  const [notice, setNotice] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const vessel = useMemo(
++    () => ({
++      lengthM: Number(lengthM) || 0,
++      beamM: Number(beamM) || 0,
++      draftM: Number(draftM) || 0,
++      powerAmps,
++    }),
++    [lengthM, beamM, draftM, powerAmps],
++  );
++
++  useEffect(() => {
++    const fit: Record<number, boolean> = {};
++    for (const slip of slips) {
++      fit[slip.id] = vesselFits(slip, vessel);
++    }
++    onFitChange(fit);
++  }, [slips, vessel, onFitChange]);
++
++  const estimate: Estimate | null = useMemo(() => {
++    if (!arriveAt || !departAt || vessel.lengthM <= 0) {
++      return null;
++    }
++    if (new Date(departAt).getTime() <= new Date(arriveAt).getTime()) {
++      return null;
++    }
++    return estimateFee({
++      lengthM: vessel.lengthM,
++      powerAmps,
++      arriveAt: new Date(arriveAt).toISOString(),
++      departAt: new Date(departAt).toISOString(),
++    }) as Estimate;
++  }, [arriveAt, departAt, vessel.lengthM, powerAmps]);
++
++  async function book() {
++    if (!selectedSlip) {
++      setError("Select a slip on the map first.");
++      return;
++    }
++    setBusy(true);
++    setError("");
++    setNotice("");
++    try {
++      const created = await createReservation({
++        owner_id: Number(ownerId),
++        slip_id: selectedSlip.id,
++        vessel_name: vesselName,
++        vessel_length_m: vessel.lengthM,
++        vessel_beam_m: vessel.beamM,
++        vessel_draft_m: vessel.draftM,
++        power_amps: powerAmps,
++        arrive_at: new Date(arriveAt).toISOString(),
++        depart_at: new Date(departAt).toISOString(),
++      });
++      setResult(created);
++      setCancelId(String(created.id));
++      setNotice(
++        "Booked slip " +
++          selectedSlip.code +
++          " for " +
++          created.total +
++          " harbor credits. Balance after booking: " +
++          (created.balance_after ?? "") +
++          ".",
++      );
++    } catch (caught) {
++      setError(errorMessage(caught));
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function cancel() {
++    setBusy(true);
++    setError("");
++    setNotice("");
++    try {
++      const cancelled = await cancelReservation(Number(cancelId));
++      setResult(cancelled);
++      setNotice(
++        "Reservation " +
++          cancelled.id +
++          " cancelled. Refund " +
++          (cancelled.refund ?? "0.00") +
++          ", late cancel fee " +
++          (cancelled.late_cancel_fee ?? "0.00") +
++          ", balance " +
++          (cancelled.balance_after ?? "") +
++          ".",
++      );
++    } catch (caught) {
++      setError(errorMessage(caught));
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <section className="panel" aria-label="Book a slip">
++      <h2>Book a wet slip</h2>
++      <p>
++        Enter the vessel and stay dates. Slips that fit are marked on the map,
++        and the estimate follows the seasonal dockage and shore power rates.
++      </p>
++      <div className="booking-grid">
++        <label>
++          Slip
++          <select
++            value={selectedSlip ? selectedSlip.id : ""}
++            onChange={(event) => {
++              const slip = slips.find(
++                (item) => item.id === Number(event.target.value),
++              );
++              if (slip) {
++                onSelectSlip(slip);
++              }
++            }}
++          >
++            {slips.map((slip) => (
++              <option key={slip.id} value={slip.id}>
++                {slip.code} on dock {slip.dock}
++              </option>
++            ))}
++          </select>
++        </label>
++        <label>
++          Owner id
++          <input
++            type="number"
++            min="1"
++            value={ownerId}
++            onChange={(event) => setOwnerId(event.target.value)}
++          />
++        </label>
++        <label>
++          Vessel name
++          <input
++            value={vesselName}
++            onChange={(event) => setVesselName(event.target.value)}
++          />
++        </label>
++        <label>
++          Length in metres
++          <input
++            type="number"
++            step="0.1"
++            min="0"
++            value={lengthM}
++            onChange={(event) => setLengthM(event.target.value)}
++          />
++        </label>
++        <label>
++          Beam in metres
++          <input
++            type="number"
++            step="0.1"
++            min="0"
++            value={beamM}
++            onChange={(event) => setBeamM(event.target.value)}
++          />
++        </label>
++        <label>
++          Draft in metres
++          <input
++            type="number"
++            step="0.1"
++            min="0"
++            value={draftM}
++            onChange={(event) => setDraftM(event.target.value)}
++          />
++        </label>
++        <label>
++          Shore power
++          <select
++            value={powerAmps}
++            onChange={(event) => setPowerAmps(Number(event.target.value))}
++          >
++            <option value={0}>None</option>
++            <option value={30}>30A</option>
++            <option value={50}>50A</option>
++          </select>
++        </label>
++        <label>
++          Arrive
++          <input
++            type="datetime-local"
++            value={arriveAt}
++            onChange={(event) => setArriveAt(event.target.value)}
++          />
++        </label>
++        <label>
++          Depart
++          <input
++            type="datetime-local"
++            value={departAt}
++            onChange={(event) => setDepartAt(event.target.value)}
++          />
++        </label>
++      </div>
++      {estimate && (
++        <div className="estimate-box" aria-label="Fee estimate">
++          <dl>
++            <dt>Nights</dt>
++            <dd>{estimate.nights}</dd>
++            <dt>Dockage</dt>
++            <dd>{formatMoney(estimate.dockageCents)}</dd>
++            <dt>Shore power</dt>
++            <dd>{formatMoney(estimate.powerCents)}</dd>
++            <dt className="estimate-total">Estimated total</dt>
++            <dd className="estimate-total">
++              {formatMoney(estimate.totalCents)}
++            </dd>
++          </dl>
++        </div>
++      )}
++      <AlertBanner kind="error" message={error} />
++      <AlertBanner kind="ok" message={notice} />
++      <div className="inline-form">
++        <button
++          type="button"
++          className="primary"
++          disabled={busy}
++          onClick={book}
++        >
++          {busy ? "Working" : "Book this slip"}
++        </button>
++      </div>
++      {result && (
++        <p className="selected-note">
++          Reservation {result.id}: {result.vessel_name},{" "}
++          {formatDateTime(result.arrive_at)} to{" "}
++          {formatDateTime(result.depart_at)}, status {result.status}, total{" "}
++          {result.total}.
++        </p>
++      )}
++      <h3>Cancel a reservation</h3>
++      <div className="inline-form">
++        <label>
++          Reservation id
++          <input
++            type="number"
++            min="1"
++            value={cancelId}
++            onChange={(event) => setCancelId(event.target.value)}
++          />
++        </label>
++        <button
++          type="button"
++          className="secondary"
++          disabled={busy || !cancelId}
++          onClick={cancel}
++        >
++          Cancel reservation
++        </button>
++      </div>
++    </section>
++  );
++}
+diff --git a/workspace/frontend/src/components/StatementPanel.tsx b/workspace/frontend/src/components/StatementPanel.tsx
+new file mode 100644
+index 0000000..4bbfa98
+--- /dev/null
++++ b/workspace/frontend/src/components/StatementPanel.tsx
+@@ -0,0 +1,99 @@
++import { useState } from "react";
++import { errorMessage, fetchStatement } from "../api";
++import { formatMoney, statementTotalCents } from "../bookingLogic.js";
++import { currentMonthValue, formatDateTime } from "../format";
++import type { Statement } from "../types";
++import AlertBanner from "./AlertBanner";
++
++export default function StatementPanel() {
++  const [ownerId, setOwnerId] = useState("1");
++  const [month, setMonth] = useState(currentMonthValue(new Date()));
++  const [statement, setStatement] = useState<Statement | null>(null);
++  const [error, setError] = useState("");
++  const [loading, setLoading] = useState(false);
++
++  async function load() {
++    setLoading(true);
++    setError("");
++    try {
++      setStatement(await fetchStatement(Number(ownerId), month));
++    } catch (caught) {
++      setStatement(null);
++      setError(errorMessage(caught));
++    } finally {
++      setLoading(false);
++    }
++  }
++
++  return (
++    <section className="panel" aria-label="Monthly statement">
++      <h2>Monthly harbor credit statement</h2>
++      <div className="inline-form">
++        <label>
++          Owner id
++          <input
++            type="number"
++            min="1"
++            value={ownerId}
++            onChange={(event) => setOwnerId(event.target.value)}
++          />
++        </label>
++        <label>
++          Month
++          <input
++            type="month"
++            value={month}
++            onChange={(event) => setMonth(event.target.value)}
++          />
++        </label>
++        <button type="button" className="primary" onClick={load}>
++          {loading ? "Loading" : "Load statement"}
++        </button>
++      </div>
++      <AlertBanner kind="error" message={error} />
++      {statement && (
++        <div>
++          {statement.entries.length === 0 ? (
++            <p className="empty-state">
++              No ledger entries for {statement.month}.
++            </p>
++          ) : (
++            <table>
++              <thead>
++                <tr>
++                  <th>When</th>
++                  <th>Kind</th>
++                  <th>Amount</th>
++                  <th>Balance after</th>
++                  <th>Memo</th>
++                </tr>
++              </thead>
++              <tbody>
++                {statement.entries.map((entry) => (
++                  <tr key={entry.id}>
++                    <td>{formatDateTime(entry.created_at)}</td>
++                    <td>{entry.kind}</td>
++                    <td>{entry.amount}</td>
++                    <td>{entry.balance_after}</td>
++                    <td>{entry.memo}</td>
++                  </tr>
++                ))}
++              </tbody>
++            </table>
++          )}
++          <div className="statement-totals">
++            <span>
++              Month total{" "}
++              {formatMoney(statementTotalCents(statement.entries))}
++            </span>
++            <span>Current balance {statement.balance}</span>
++            <span>
++              Ledger check{" "}
++              {statement.ledger_matches_balance ? "matches" : "differs"}
++            </span>
++          </div>
++        </div>
++      )}
++    </section>
++  );
 +}

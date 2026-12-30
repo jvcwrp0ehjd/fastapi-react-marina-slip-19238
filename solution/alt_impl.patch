@@ -1,0 +1,917 @@
+diff --git a/workspace/backend/marina_service.py b/workspace/backend/marina_service.py
+index 248e469..e726858 100644
+--- a/workspace/backend/marina_service.py
++++ b/workspace/backend/marina_service.py
+@@ -1,18 +1,19 @@
+ """Marina service layer.
+ 
+-The baseline serves the slip catalog, dock summary, owner reads and
+-health reporting. Reservation endpoints exist in the route table and
+-answer 501 until the reservation feature is implemented.
++Catalog reads live here. Reservation traffic is handed to the
++reservation engine, which owns pricing, balance movement and ledger
++reporting behind the same service interface.
+ """
+ import copy
+ 
+ from .cache import CatalogCache
+ from .catalog import build_catalog, build_summary, filter_slips
+ from .config import load_settings
+-from .errors import invalid, not_found, not_implemented
++from .errors import invalid, not_found
+ from .health import deep_health, shallow_health
+ from .observability import RequestMetrics
+ from .pagination import page_payload, parse_page
++from .reservation_engine import ReservationEngine
+ from .repositories import DockRepository, OwnerRepository, SlipRepository
+ from .serialization import owner_view, slip_view
+ from .store import Conn
+@@ -27,6 +28,7 @@ class MarinaService:
+         self.db_path = db_path or self.settings.sqlite_path
+         self.cache = cache or CatalogCache(self.settings)
+         self.metrics = metrics or RequestMetrics()
++        self._engine = None
+ 
+     def _conn(self):
+         return Conn(self.db_path, settings=self.settings)
+@@ -132,17 +134,23 @@ class MarinaService:
+ 
+         return self._read(work)
+ 
++    @property
++    def engine(self):
++        if self._engine is None:
++            self._engine = ReservationEngine(self._conn)
++        return self._engine
++
+     def availability(self, slip_id, arrive_at, depart_at):
+-        raise not_implemented("slip availability")
++        return self.engine.availability(slip_id, arrive_at, depart_at)
+ 
+     def create_reservation(self, payload):
+-        raise not_implemented("reservation booking")
++        return self.engine.create_reservation(payload)
+ 
+     def get_reservation(self, reservation_id):
+-        raise not_implemented("reservation lookup")
++        return self.engine.get_reservation(reservation_id)
+ 
+     def cancel_reservation(self, reservation_id, payload):
+-        raise not_implemented("reservation cancellation")
++        return self.engine.cancel_reservation(reservation_id, payload)
+ 
+     def statement(self, owner_id, month):
+-        raise not_implemented("monthly statement")
++        return self.engine.statement(owner_id, month)
+diff --git a/workspace/backend/reservation_engine.py b/workspace/backend/reservation_engine.py
+new file mode 100644
+index 0000000..62767ab
+--- /dev/null
++++ b/workspace/backend/reservation_engine.py
+@@ -0,0 +1,344 @@
++"""Alternative reservation engine.
++
++This second implementation reaches the same contract through different
++mechanisms: a month indexed integer cent rate table, optimistic
++compare and swap balance updates keyed on the owner version column, an
++insert select statement that only lands when no confirmed stay
++overlaps, and statement totals computed with SQL aggregation.
++"""
++from datetime import datetime, timedelta, timezone
++
++from .errors import ApiError
++from .money import format_cents
++from .serialization import ledger_entry_view, reservation_view, slip_view
++
++MONTH_RATE_CENTS = [220, 220, 220, 310, 310, 420, 420, 420, 310, 310, 220, 220]
++POWER_CENTS = {0: 0, 30: 800, 50: 1450}
++DAY_SECONDS = 86400
++
++
++def _parse(value, field):
++    if not isinstance(value, str) or not value.strip():
++        raise ApiError(422, "invalid_datetime", field + " is required")
++    try:
++        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
++    except ValueError:
++        raise ApiError(422, "invalid_datetime", field + " is malformed")
++    if parsed.tzinfo is not None:
++        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
++    return parsed
++
++
++def _stamp(value):
++    return value.replace(microsecond=0).isoformat()
++
++
++def _now(payload):
++    if payload and payload.get("now"):
++        return _parse(payload["now"], "now")
++    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
++
++
++def price_stay(length_m, power_amps, arrive, depart):
++    span = (depart - arrive).total_seconds()
++    nights = int(span // DAY_SECONDS)
++    if span % DAY_SECONDS or nights == 0:
++        nights += 1
++    length_milli = int(round(length_m * 1000))
++    dockage_milli_cents = 0
++    cursor = arrive
++    for _ in range(nights):
++        dockage_milli_cents += length_milli * MONTH_RATE_CENTS[cursor.month - 1]
++        cursor += timedelta(days=1)
++    dockage_cents = (dockage_milli_cents + 500) // 1000
++    power_cents = POWER_CENTS[power_amps] * nights
++    return nights, dockage_cents, power_cents
++
++
++class ReservationEngine:
++    def __init__(self, connect):
++        self.connect = connect
++
++    def _row(self, conn, sql, params):
++        return conn.execute(sql, params).fetchone()
++
++    def availability(self, slip_id, arrive_at, depart_at):
++        arrive = _parse(arrive_at, "arrive_at")
++        depart = _parse(depart_at, "depart_at")
++        if depart <= arrive:
++            raise ApiError(422, "invalid_range", "depart_at must be after arrive_at")
++        conn = self.connect()
++        try:
++            slip = self._row(conn, "SELECT * FROM slips WHERE id = ?", (slip_id,))
++            if slip is None:
++                raise ApiError(404, "slip_not_found", "slip not found")
++            conflicts = conn.execute(
++                "SELECT * FROM reservations WHERE slip_id = ?"
++                " AND status = 'confirmed'"
++                " AND NOT (depart_at <= ? OR arrive_at >= ?)"
++                " ORDER BY arrive_at, id",
++                (slip_id, _stamp(arrive), _stamp(depart)),
++            ).fetchall()
++            return {
++                "slip": slip_view(slip),
++                "available": not conflicts,
++                "conflicts": [reservation_view(row) for row in conflicts],
++            }
++        finally:
++            conn.close()
++
++    def _cas_debit(self, conn, owner_id, total_cents):
++        for _attempt in range(8):
++            owner = self._row(
++                conn,
++                "SELECT balance_cents, version FROM owners WHERE id = ?",
++                (owner_id,),
++            )
++            if owner is None:
++                raise ApiError(404, "owner_not_found", "owner not found")
++            balance = int(owner["balance_cents"])
++            if balance < total_cents:
++                return None
++            cursor = conn.execute(
++                "UPDATE owners SET balance_cents = ?, version = version + 1"
++                " WHERE id = ? AND version = ? AND balance_cents = ?",
++                (balance - total_cents, owner_id, int(owner["version"]), balance),
++            )
++            if cursor.rowcount == 1:
++                return balance - total_cents
++        raise ApiError(409, "balance_contention", "balance changed repeatedly")
++
++    def create_reservation(self, payload):
++        payload = payload or {}
++        arrive = _parse(payload.get("arrive_at"), "arrive_at")
++        depart = _parse(payload.get("depart_at"), "depart_at")
++        if depart <= arrive:
++            raise ApiError(422, "invalid_range", "depart_at must be after arrive_at")
++        try:
++            owner_id = int(payload["owner_id"])
++            slip_id = int(payload["slip_id"])
++            length_m = float(payload["vessel_length_m"])
++            beam_m = float(payload["vessel_beam_m"])
++            draft_m = float(payload["vessel_draft_m"])
++            power_amps = int(payload.get("power_amps", 0))
++        except (KeyError, TypeError, ValueError):
++            raise ApiError(422, "invalid_booking", "missing or invalid booking fields")
++        if min(length_m, beam_m, draft_m) <= 0:
++            raise ApiError(422, "invalid_dimensions", "vessel dimensions must be positive")
++        if power_amps not in POWER_CENTS:
++            raise ApiError(422, "invalid_power", "power_amps must be 0, 30 or 50")
++        vessel_name = str(payload.get("vessel_name") or "Synthetic Vessel")[:120]
++        created = _now(payload)
++        conn = self.connect()
++        try:
++            conn.begin_write()
++            slip = self._row(conn, "SELECT * FROM slips WHERE id = ?", (slip_id,))
++            if slip is None:
++                raise ApiError(404, "slip_not_found", "slip not found")
++            if self._row(conn, "SELECT id FROM owners WHERE id = ?", (owner_id,)) is None:
++                raise ApiError(404, "owner_not_found", "owner not found")
++            limits = (
++                (length_m, float(slip["max_length_m"])),
++                (beam_m, float(slip["max_beam_m"])),
++                (draft_m, float(slip["max_draft_m"])),
++                (power_amps, int(slip["power_amps"])),
++            )
++            if any(actual > limit for actual, limit in limits):
++                raise ApiError(
++                    422,
++                    "vessel_does_not_fit",
++                    "vessel length, beam, draft or shore power exceeds slip limits",
++                )
++            nights, dockage_cents, power_cents = price_stay(
++                length_m, power_amps, arrive, depart
++            )
++            total_cents = dockage_cents + power_cents
++            balance_after = self._cas_debit(conn, owner_id, total_cents)
++            if balance_after is None:
++                raise ApiError(402, "insufficient_credit", "harbor credit balance is too low")
++            cursor = conn.execute(
++                "INSERT INTO reservations (slip_id, owner_id, vessel_name,"
++                " vessel_length_m, vessel_beam_m, vessel_draft_m, power_amps,"
++                " arrive_at, depart_at, nights, dockage_cents, power_cents,"
++                " total_cents, status, created_at)"
++                " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?"
++                " WHERE NOT EXISTS (SELECT 1 FROM reservations"
++                " WHERE slip_id = ? AND status = 'confirmed'"
++                " AND arrive_at < ? AND depart_at > ?)",
++                (
++                    slip_id, owner_id, vessel_name, length_m, beam_m, draft_m,
++                    power_amps, _stamp(arrive), _stamp(depart), nights,
++                    dockage_cents, power_cents, total_cents, _stamp(created),
++                    slip_id, _stamp(depart), _stamp(arrive),
++                ),
++            )
++            if cursor.rowcount != 1:
++                raise ApiError(409, "slip_overlap", "slip already booked for part of that stay")
++            if conn.is_pg:
++                reservation_id = int(
++                    self._row(
++                        conn,
++                        "SELECT MAX(id) AS id FROM reservations"
++                        " WHERE owner_id = ? AND slip_id = ? AND created_at = ?",
++                        (owner_id, slip_id, _stamp(created)),
++                    )["id"]
++                )
++            else:
++                reservation_id = cursor.lastrowid
++            conn.execute(
++                "INSERT INTO ledger (owner_id, reservation_id, kind,"
++                " amount_cents, balance_after_cents, created_at, memo)"
++                " VALUES (?, ?, 'booking_debit', ?, ?, ?, 'slip reservation charge')",
++                (owner_id, reservation_id, -total_cents, balance_after, _stamp(created)),
++            )
++            row = self._row(
++                conn, "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            )
++            conn.commit()
++            result = reservation_view(row)
++            result["balance_after"] = format_cents(balance_after)
++            return result
++        except Exception:
++            conn.rollback()
++            raise
++        finally:
++            conn.close()
++
++    def get_reservation(self, reservation_id):
++        conn = self.connect()
++        try:
++            row = self._row(
++                conn, "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            )
++            if row is None:
++                raise ApiError(404, "reservation_not_found", "reservation not found")
++            return reservation_view(row)
++        finally:
++            conn.close()
++
++    def cancel_reservation(self, reservation_id, payload):
++        moment = _now(payload or {})
++        conn = self.connect()
++        try:
++            conn.begin_write()
++            row = self._row(
++                conn, "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            )
++            if row is None:
++                raise ApiError(404, "reservation_not_found", "reservation not found")
++            cursor = conn.execute(
++                "UPDATE reservations SET status = 'cancelled'"
++                " WHERE id = ? AND status = 'confirmed'",
++                (reservation_id,),
++            )
++            if cursor.rowcount != 1:
++                raise ApiError(
++                    409, "not_cancellable",
++                    "only a confirmed reservation can be cancelled",
++                )
++            arrive = _parse(row["arrive_at"], "arrive_at")
++            late = moment >= arrive - timedelta(days=1)
++            total_cents = int(row["total_cents"])
++            fee_cents = (total_cents + 2) // 4 if late else 0
++            owner_id = int(row["owner_id"])
++            balance = int(
++                self._row(
++                    conn,
++                    "SELECT balance_cents FROM owners WHERE id = ?",
++                    (owner_id,),
++                )["balance_cents"]
++            )
++            movements = [("cancel_refund", total_cents, "reservation refund")]
++            if fee_cents:
++                movements.append(
++                    ("late_cancel_fee", -fee_cents, "short notice cancellation charge")
++                )
++            for kind, amount, memo in movements:
++                balance += amount
++                conn.execute(
++                    "INSERT INTO ledger (owner_id, reservation_id, kind,"
++                    " amount_cents, balance_after_cents, created_at, memo)"
++                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
++                    (owner_id, reservation_id, kind, amount, balance,
++                     _stamp(moment), memo),
++                )
++            conn.execute(
++                "UPDATE owners SET balance_cents = ?, version = version + 1"
++                " WHERE id = ?",
++                (balance, owner_id),
++            )
++            updated = self._row(
++                conn, "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            )
++            conn.commit()
++            result = reservation_view(updated)
++            result.update(
++                {
++                    "late_cancel": late,
++                    "late_cancel_fee": format_cents(fee_cents),
++                    "refund": format_cents(total_cents - fee_cents),
++                    "balance_after": format_cents(balance),
++                }
++            )
++            return result
++        except Exception:
++            conn.rollback()
++            raise
++        finally:
++            conn.close()
++
++    def statement(self, owner_id, month):
++        if not month or len(month) != 7 or month[4] != "-":
++            raise ApiError(422, "invalid_month", "month must look like YYYY-MM")
++        try:
++            year = int(month[:4])
++            month_number = int(month[5:])
++            start = datetime(year, month_number, 1)
++        except ValueError:
++            raise ApiError(422, "invalid_month", "month must look like YYYY-MM")
++        end = (
++            datetime(year + 1, 1, 1)
++            if month_number == 12
++            else datetime(year, month_number + 1, 1)
++        )
++        conn = self.connect()
++        try:
++            owner = self._row(conn, "SELECT * FROM owners WHERE id = ?", (owner_id,))
++            if owner is None:
++                raise ApiError(404, "owner_not_found", "owner not found")
++            rows = conn.execute(
++                "SELECT * FROM ledger WHERE owner_id = ?"
++                " AND created_at >= ? AND created_at < ? ORDER BY id",
++                (owner_id, _stamp(start), _stamp(end)),
++            ).fetchall()
++            grouped = conn.execute(
++                "SELECT kind, SUM(amount_cents) AS total FROM ledger"
++                " WHERE owner_id = ? AND created_at >= ? AND created_at < ?"
++                " GROUP BY kind",
++                (owner_id, _stamp(start), _stamp(end)),
++            ).fetchall()
++            totals = {row["kind"]: int(row["total"]) for row in grouped}
++            month_total = sum(totals.values())
++            ledger_sum = int(
++                self._row(
++                    conn,
++                    "SELECT COALESCE(SUM(amount_cents), 0) AS total"
++                    " FROM ledger WHERE owner_id = ?",
++                    (owner_id,),
++                )["total"]
++            )
++            balance_cents = int(owner["balance_cents"])
++            return {
++                "owner_id": owner_id,
++                "month": month,
++                "entries": [ledger_entry_view(row) for row in rows],
++                "totals_by_kind_cents": totals,
++                "month_total": format_cents(month_total),
++                "month_total_cents": month_total,
++                "balance": format_cents(balance_cents),
++                "balance_cents": balance_cents,
++                "all_time_ledger_sum_cents": ledger_sum,
++                "ledger_matches_balance": ledger_sum == balance_cents,
++            }
++        finally:
++            conn.close()
+diff --git a/workspace/frontend/src/App.tsx b/workspace/frontend/src/App.tsx
+index 8c531c4..076a857 100644
+--- a/workspace/frontend/src/App.tsx
++++ b/workspace/frontend/src/App.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useMemo, useState } from "react";
++import { useCallback, useEffect, useMemo, useState } from "react";
+ import {
+   errorMessage,
+   fetchCatalogSummary,
+@@ -10,6 +10,7 @@ import CatalogSummary from "./components/CatalogSummary";
+ import DockFilter from "./components/DockFilter";
+ import HealthBadge from "./components/HealthBadge";
+ import OwnerPanel from "./components/OwnerPanel";
++import ReservationDesk from "./components/ReservationDesk";
+ import SlipGrid from "./components/SlipGrid";
+ import type {
+   CatalogSummary as Summary,
+@@ -26,6 +27,11 @@ export default function App() {
+   const [minPower, setMinPower] = useState(0);
+   const [error, setError] = useState("");
+   const [loading, setLoading] = useState(true);
++  const [fitMap, setFitMap] = useState<Record<number, boolean> | null>(null);
++  const reportFit = useCallback(
++    (fit: Record<number, boolean>) => setFitMap(fit),
++    [],
++  );
+ 
+   useEffect(() => {
+     let cancelled = false;
+@@ -81,8 +87,7 @@ export default function App() {
+         <div>
+           <h1>Community Marina</h1>
+           <p>
+-            Wet slip and shore power catalog. Online booking is not available
+-            yet.
++            Choose a berth, check the fit, and pay with harbor credits.
+           </p>
+         </div>
+         <HealthBadge health={health} loading={loading} />
+@@ -104,7 +109,7 @@ export default function App() {
+           <SlipGrid
+             slips={visibleSlips}
+             selectedSlipId={selectedSlip ? selectedSlip.id : null}
+-            fitBySlipId={null}
++            fitBySlipId={fitMap}
+             onSelect={setSelectedSlip}
+           />
+         )}
+@@ -114,6 +119,12 @@ export default function App() {
+           </p>
+         )}
+       </section>
++      <ReservationDesk
++        slips={slips}
++        chosen={selectedSlip}
++        choose={setSelectedSlip}
++        reportFit={reportFit}
++      />
+       <OwnerPanel />
+     </main>
+   );
+diff --git a/workspace/frontend/src/bookingLogic.js b/workspace/frontend/src/bookingLogic.js
+index 33f316e..56732e6 100644
+--- a/workspace/frontend/src/bookingLogic.js
++++ b/workspace/frontend/src/bookingLogic.js
+@@ -1,16 +1,56 @@
+-// Pure helpers shared by the React UI and the offline Node UI tests.
+-// Money formatting is available in the baseline catalog. The booking
+-// workflow adds its own estimate and fit helpers to this module.
++// Alternative booking helpers built on integer cent rate tables.
++
++const MONTH_RATE_CENTS = [220, 220, 220, 310, 310, 420, 420, 420, 310, 310, 220, 220];
++export const POWER_RATE_CENTS = { 0: 0, 30: 800, 50: 1450 };
++const DAY_MS = 86400000;
+ 
+ export function formatMoney(cents) {
+-  const sign = cents < 0 ? "-" : "";
+-  const abs = Math.abs(Math.round(cents));
+-  return sign + Math.floor(abs / 100) + "." + String(abs % 100).padStart(2, "0");
++  return (cents / 100).toFixed(2);
+ }
+ 
+ export function formatSignedMoney(cents) {
+-  if (cents > 0) {
+-    return "+" + formatMoney(cents);
++  return cents > 0 ? "+" + formatMoney(cents) : formatMoney(cents);
++}
++
++export function seasonRateCentsPerMetre(month) {
++  return MONTH_RATE_CENTS[month - 1];
++}
++
++export function estimateFee({ lengthM, powerAmps, arriveAt, departAt }) {
++  const start = new Date(arriveAt).getTime();
++  const finish = new Date(departAt).getTime();
++  let nights = Math.floor((finish - start) / DAY_MS);
++  if ((finish - start) % DAY_MS !== 0 || nights === 0) {
++    nights += 1;
++  }
++  const lengthMilli = Math.round(lengthM * 1000);
++  let dockageMilliCents = 0;
++  for (let offset = 0; offset < nights; offset += 1) {
++    const month = new Date(start + offset * DAY_MS).getUTCMonth();
++    dockageMilliCents += lengthMilli * MONTH_RATE_CENTS[month];
+   }
+-  return formatMoney(cents);
++  const dockageCents = Math.floor((dockageMilliCents + 500) / 1000);
++  const powerCents = POWER_RATE_CENTS[powerAmps] * nights;
++  return { nights, dockageCents, powerCents, totalCents: dockageCents + powerCents };
++}
++
++export function vesselFits(slip, vessel) {
++  const checks = [
++    vessel.lengthM <= slip.max_length_m,
++    vessel.beamM <= slip.max_beam_m,
++    vessel.draftM <= slip.max_draft_m,
++    vessel.powerAmps <= slip.power_amps,
++  ];
++  return checks.every(Boolean);
++}
++
++export function lateCancelFeeCents(totalCents, arriveAt, now) {
++  const cutoff = new Date(arriveAt).getTime() - DAY_MS;
++  return new Date(now).getTime() >= cutoff ? Math.floor((totalCents + 2) / 4) : 0;
++}
++
++export function statementTotalCents(entries) {
++  let total = 0;
++  for (const entry of entries) total += entry.amount_cents;
++  return total;
+ }
+diff --git a/workspace/frontend/src/components/ReservationDesk.tsx b/workspace/frontend/src/components/ReservationDesk.tsx
+new file mode 100644
+index 0000000..f9a8ca2
+--- /dev/null
++++ b/workspace/frontend/src/components/ReservationDesk.tsx
+@@ -0,0 +1,364 @@
++import { useEffect, useMemo, useState } from "react";
++import {
++  cancelReservation,
++  createReservation,
++  errorMessage,
++  fetchStatement,
++} from "../api";
++import { estimateFee, formatMoney, vesselFits } from "../bookingLogic.js";
++import { currentMonthValue, toLocalInputValue } from "../format";
++import type { Reservation, Slip, Statement } from "../types";
++import AlertBanner from "./AlertBanner";
++
++type DeskProps = {
++  slips: Slip[];
++  chosen: Slip | null;
++  choose: (slip: Slip) => void;
++  reportFit: (fit: Record<number, boolean>) => void;
++};
++
++const initialForm = () => {
++  const arrive = new Date(Date.now() + 10 * 86400000);
++  arrive.setHours(12, 0, 0, 0);
++  const depart = new Date(arrive.getTime() + 3 * 86400000);
++  return {
++    owner: "1",
++    name: "Synthetic Vessel",
++    length: "9",
++    beam: "3.2",
++    draft: "1.6",
++    amps: 30,
++    arrive: toLocalInputValue(arrive),
++    depart: toLocalInputValue(depart),
++  };
++};
++
++export default function ReservationDesk({
++  slips,
++  chosen,
++  choose,
++  reportFit,
++}: DeskProps) {
++  const [form, setForm] = useState(initialForm);
++  const [tab, setTab] = useState<"book" | "manage">("book");
++  const [message, setMessage] = useState("");
++  const [problem, setProblem] = useState("");
++  const [booked, setBooked] = useState<Reservation | null>(null);
++  const [cancelTarget, setCancelTarget] = useState("");
++  const [month, setMonth] = useState(currentMonthValue(new Date()));
++  const [statement, setStatement] = useState<Statement | null>(null);
++  const [working, setWorking] = useState(false);
++
++  const vessel = useMemo(
++    () => ({
++      lengthM: parseFloat(form.length) || 0,
++      beamM: parseFloat(form.beam) || 0,
++      draftM: parseFloat(form.draft) || 0,
++      powerAmps: form.amps,
++    }),
++    [form],
++  );
++
++  useEffect(() => {
++    const next: Record<number, boolean> = {};
++    slips.forEach((slip) => {
++      next[slip.id] = vesselFits(slip, vessel);
++    });
++    reportFit(next);
++  }, [slips, vessel, reportFit]);
++
++  const quote = useMemo(() => {
++    const start = new Date(form.arrive).getTime();
++    const finish = new Date(form.depart).getTime();
++    if (!vessel.lengthM || finish <= start) {
++      return null;
++    }
++    return estimateFee({
++      lengthM: vessel.lengthM,
++      powerAmps: form.amps,
++      arriveAt: new Date(form.arrive).toISOString(),
++      departAt: new Date(form.depart).toISOString(),
++    });
++  }, [form, vessel.lengthM]);
++
++  function patch(field: string, value: string | number) {
++    setForm((current) => ({ ...current, [field]: value }));
++  }
++
++  async function submitBooking() {
++    if (!chosen) {
++      setProblem("Pick a slip from the map before booking.");
++      return;
++    }
++    setWorking(true);
++    setProblem("");
++    setMessage("");
++    try {
++      const created = await createReservation({
++        owner_id: Number(form.owner),
++        slip_id: chosen.id,
++        vessel_name: form.name,
++        vessel_length_m: vessel.lengthM,
++        vessel_beam_m: vessel.beamM,
++        vessel_draft_m: vessel.draftM,
++        power_amps: form.amps,
++        arrive_at: new Date(form.arrive).toISOString(),
++        depart_at: new Date(form.depart).toISOString(),
++      });
++      setBooked(created);
++      setCancelTarget(String(created.id));
++      setMessage(
++        "Reservation " +
++          created.id +
++          " confirmed at " +
++          created.total +
++          " credits, leaving " +
++          (created.balance_after ?? "") +
++          ".",
++      );
++    } catch (caught) {
++      setProblem(errorMessage(caught));
++    } finally {
++      setWorking(false);
++    }
++  }
++
++  async function submitCancel() {
++    setWorking(true);
++    setProblem("");
++    setMessage("");
++    try {
++      const cancelled = await cancelReservation(Number(cancelTarget));
++      setBooked(cancelled);
++      setMessage(
++        "Cancelled reservation " +
++          cancelled.id +
++          ". Refund " +
++          (cancelled.refund ?? "0.00") +
++          " after a late fee of " +
++          (cancelled.late_cancel_fee ?? "0.00") +
++          ".",
++      );
++    } catch (caught) {
++      setProblem(errorMessage(caught));
++    } finally {
++      setWorking(false);
++    }
++  }
++
++  async function loadStatement() {
++    setWorking(true);
++    setProblem("");
++    try {
++      setStatement(await fetchStatement(Number(form.owner), month));
++    } catch (caught) {
++      setStatement(null);
++      setProblem(errorMessage(caught));
++    } finally {
++      setWorking(false);
++    }
++  }
++
++  return (
++    <section className="panel" aria-label="Reservation desk">
++      <h2>Reservation desk</h2>
++      <div className="dock-tabs">
++        <button
++          type="button"
++          className={tab === "book" ? "dock-tab active" : "dock-tab"}
++          onClick={() => setTab("book")}
++        >
++          New booking
++        </button>
++        <button
++          type="button"
++          className={tab === "manage" ? "dock-tab active" : "dock-tab"}
++          onClick={() => setTab("manage")}
++        >
++          Cancel and statement
++        </button>
++      </div>
++      <AlertBanner kind="error" message={problem} />
++      <AlertBanner kind="ok" message={message} />
++      {tab === "book" ? (
++        <div>
++          <div className="booking-grid">
++            <label>
++              Berth
++              <select
++                value={chosen ? chosen.id : ""}
++                onChange={(event) => {
++                  const slip = slips.find(
++                    (item) => item.id === Number(event.target.value),
++                  );
++                  if (slip) choose(slip);
++                }}
++              >
++                {slips.map((slip) => (
++                  <option key={slip.id} value={slip.id}>
++                    {slip.code} dock {slip.dock}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <label>
++              Account owner
++              <input
++                type="number"
++                value={form.owner}
++                onChange={(event) => patch("owner", event.target.value)}
++              />
++            </label>
++            <label>
++              Boat name
++              <input
++                value={form.name}
++                onChange={(event) => patch("name", event.target.value)}
++              />
++            </label>
++            <label>
++              Length (m)
++              <input
++                type="number"
++                step="0.1"
++                value={form.length}
++                onChange={(event) => patch("length", event.target.value)}
++              />
++            </label>
++            <label>
++              Beam (m)
++              <input
++                type="number"
++                step="0.1"
++                value={form.beam}
++                onChange={(event) => patch("beam", event.target.value)}
++              />
++            </label>
++            <label>
++              Draft (m)
++              <input
++                type="number"
++                step="0.1"
++                value={form.draft}
++                onChange={(event) => patch("draft", event.target.value)}
++              />
++            </label>
++            <label>
++              Power
++              <select
++                value={form.amps}
++                onChange={(event) => patch("amps", Number(event.target.value))}
++              >
++                <option value={0}>No power</option>
++                <option value={30}>30 amp</option>
++                <option value={50}>50 amp</option>
++              </select>
++            </label>
++            <label>
++              Arrival
++              <input
++                type="datetime-local"
++                value={form.arrive}
++                onChange={(event) => patch("arrive", event.target.value)}
++              />
++            </label>
++            <label>
++              Departure
++              <input
++                type="datetime-local"
++                value={form.depart}
++                onChange={(event) => patch("depart", event.target.value)}
++              />
++            </label>
++          </div>
++          {quote && (
++            <p className="estimate-box">
++              {quote.nights} nights: dockage {formatMoney(quote.dockageCents)},
++              power {formatMoney(quote.powerCents)}, total{" "}
++              <strong>{formatMoney(quote.totalCents)}</strong> harbor credits.
++            </p>
++          )}
++          <button
++            type="button"
++            className="primary"
++            disabled={working}
++            onClick={submitBooking}
++          >
++            {working ? "Sending" : "Confirm booking"}
++          </button>
++        </div>
++      ) : (
++        <div>
++          <div className="inline-form">
++            <label>
++              Reservation number
++              <input
++                type="number"
++                value={cancelTarget}
++                onChange={(event) => setCancelTarget(event.target.value)}
++              />
++            </label>
++            <button
++              type="button"
++              className="secondary"
++              disabled={working || !cancelTarget}
++              onClick={submitCancel}
++            >
++              Cancel it
++            </button>
++          </div>
++          <div className="inline-form">
++            <label>
++              Statement month
++              <input
++                type="month"
++                value={month}
++                onChange={(event) => setMonth(event.target.value)}
++              />
++            </label>
++            <button
++              type="button"
++              className="primary"
++              disabled={working}
++              onClick={loadStatement}
++            >
++              Show statement
++            </button>
++          </div>
++          {statement && (
++            <div>
++              <table>
++                <thead>
++                  <tr>
++                    <th>Date</th>
++                    <th>Entry</th>
++                    <th>Amount</th>
++                  </tr>
++                </thead>
++                <tbody>
++                  {statement.entries.map((entry) => (
++                    <tr key={entry.id}>
++                      <td>{entry.created_at.slice(0, 10)}</td>
++                      <td>{entry.kind}</td>
++                      <td>{entry.amount}</td>
++                    </tr>
++                  ))}
++                </tbody>
++              </table>
++              <p className="statement-totals">
++                <span>Month total {statement.month_total}</span>
++                <span>Balance {statement.balance}</span>
++              </p>
++            </div>
++          )}
++        </div>
++      )}
++      {booked && (
++        <p className="selected-note">
++          Latest reservation {booked.id} is {booked.status} at {booked.total}{" "}
++          credits.
++        </p>
++      )}
++    </section>
++  );
++}

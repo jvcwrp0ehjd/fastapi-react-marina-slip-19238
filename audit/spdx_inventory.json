@@ -3,106 +3,808 @@
   "seed": 519238,
   "dependencies": [
     {
-      "name": "python",
-      "version": "3.12",
-      "license": "PSF-2.0",
-      "use": "runtime"
-    },
-    {
-      "name": "fastapi",
-      "version": "0.115.6",
+      "name": "annotated-types",
+      "version": "0.7.0",
       "license": "MIT",
-      "use": "backend framework"
-    },
-    {
-      "name": "uvicorn",
-      "version": "0.32.1",
-      "license": "BSD-3-Clause",
-      "use": "ASGI server"
-    },
-    {
-      "name": "pydantic",
-      "version": "2.10.3",
-      "license": "MIT",
-      "use": "validation"
-    },
-    {
-      "name": "starlette",
-      "version": "0.41.3",
-      "license": "BSD-3-Clause",
-      "use": "fastapi dependency"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
       "name": "anyio",
       "version": "4.7.0",
       "license": "MIT",
-      "use": "starlette dependency"
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "asn1crypto",
+      "version": "1.5.1",
+      "license": "MIT",
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
       "name": "click",
       "version": "8.1.7",
       "license": "BSD-3-Clause",
-      "use": "uvicorn dependency"
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "fastapi",
+      "version": "0.115.6",
+      "license": "MIT",
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
       "name": "h11",
       "version": "0.14.0",
       "license": "MIT",
-      "use": "uvicorn dependency"
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "idna",
+      "version": "3.10",
+      "license": "BSD-3-Clause",
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
       "name": "pg8000",
       "version": "1.31.5",
       "license": "BSD-3-Clause",
-      "use": "PostgreSQL driver"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
-      "name": "react",
-      "version": "18.3.1",
+      "name": "pydantic",
+      "version": "2.10.3",
       "license": "MIT",
-      "use": "frontend"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
-      "name": "react-dom",
-      "version": "18.3.1",
+      "name": "pydantic-core",
+      "version": "2.27.1",
       "license": "MIT",
-      "use": "frontend"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
-      "name": "vite",
-      "version": "5.4.11",
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "license": "Apache-2.0 AND BSD-3-Clause",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "redis",
+      "version": "5.2.1",
       "license": "MIT",
-      "use": "frontend build"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
-      "name": "@vitejs/plugin-react",
-      "version": "4.3.4",
+      "name": "scramp",
+      "version": "1.4.5",
+      "license": "MIT-0",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
       "license": "MIT",
-      "use": "frontend build"
+      "use": "python dependency, pinned in requirements.lock.txt"
     },
     {
-      "name": "typescript",
-      "version": "5.6.3",
-      "license": "Apache-2.0",
-      "use": "frontend build"
+      "name": "sniffio",
+      "version": "1.3.1",
+      "license": "MIT OR Apache-2.0",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "starlette",
+      "version": "0.41.3",
+      "license": "BSD-3-Clause",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.12.2",
+      "license": "PSF-2.0",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.32.1",
+      "license": "BSD-3-Clause",
+      "use": "python dependency, pinned in requirements.lock.txt"
+    },
+    {
+      "name": "@babel/code-frame",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/compat-data",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/core",
+      "version": "7.29.21",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/generator",
+      "version": "7.29.21",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-compilation-targets",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-globals",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-module-imports",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-module-transforms",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-plugin-utils",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-string-parser",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-validator-identifier",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helper-validator-option",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/helpers",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/parser",
+      "version": "7.29.21",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/plugin-transform-react-jsx-self",
+      "version": "7.29.7",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/plugin-transform-react-jsx-source",
+      "version": "7.29.7",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/template",
+      "version": "7.29.17",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/traverse",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@babel/types",
+      "version": "7.29.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/aix-ppc64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/android-arm",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/android-arm64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/android-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/darwin-arm64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/darwin-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/freebsd-arm64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/freebsd-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-arm",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-arm64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-ia32",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-loong64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-mips64el",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-ppc64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-riscv64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-s390x",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/linux-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/netbsd-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/openbsd-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/sunos-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/win32-arm64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/win32-ia32",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@esbuild/win32-x64",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@jridgewell/gen-mapping",
+      "version": "0.3.13",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@jridgewell/remapping",
+      "version": "2.3.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@jridgewell/resolve-uri",
+      "version": "3.1.3",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@jridgewell/sourcemap-codec",
+      "version": "1.6.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@jridgewell/trace-mapping",
+      "version": "0.3.31",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-android-arm-eabi",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-android-arm64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-android-x64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-darwin-arm64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-darwin-x64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-freebsd-arm64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-freebsd-x64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-arm-gnueabihf",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-arm-musleabihf",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-arm64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-arm64-musl",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-loong64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-loong64-musl",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-ppc64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-ppc64-musl",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-riscv64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-riscv64-musl",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-s390x-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-x64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-linux-x64-musl",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-openbsd-x64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-openharmony-arm64",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-win32-arm64-msvc",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-win32-ia32-msvc",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-win32-x64-gnu",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@rollup/rollup-win32-x64-msvc",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/babel__core",
+      "version": "7.20.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/babel__generator",
+      "version": "7.27.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/babel__template",
+      "version": "7.4.4",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/babel__traverse",
+      "version": "7.28.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/estree",
+      "version": "1.0.11",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@types/prop-types",
+      "version": "15.7.15",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
     },
     {
       "name": "@types/react",
       "version": "18.3.12",
       "license": "MIT",
-      "use": "frontend types"
+      "use": "frontend dependency, pinned in package-lock.json"
     },
     {
       "name": "@types/react-dom",
       "version": "18.3.1",
       "license": "MIT",
-      "use": "frontend types"
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "version": "4.3.4",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "baseline-browser-mapping",
+      "version": "2.11.46",
+      "license": "Apache-2.0",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "browserslist",
+      "version": "4.30.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "caniuse-lite",
+      "version": "1.0.30001835",
+      "license": "CC-BY-4.0",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "convert-source-map",
+      "version": "2.0.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "csstype",
+      "version": "3.2.4",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "debug",
+      "version": "4.4.3",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "electron-to-chromium",
+      "version": "1.5.515",
+      "license": "ISC",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "esbuild",
+      "version": "0.21.5",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "escalade",
+      "version": "3.2.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "fsevents",
+      "version": "2.3.3",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "gensync",
+      "version": "1.0.0-beta.2",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "js-tokens",
+      "version": "4.0.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "jsesc",
+      "version": "3.1.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "json5",
+      "version": "2.2.3",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "loose-envify",
+      "version": "1.4.0",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "lru-cache",
+      "version": "5.1.1",
+      "license": "ISC",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "ms",
+      "version": "2.1.3",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "nanoid",
+      "version": "3.3.20",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "node-releases",
+      "version": "2.0.71",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "picocolors",
+      "version": "1.1.1",
+      "license": "ISC",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "postcss",
+      "version": "8.5.35",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "react",
+      "version": "18.3.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "react-dom",
+      "version": "18.3.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "react-refresh",
+      "version": "0.14.2",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "rollup",
+      "version": "4.71.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "scheduler",
+      "version": "0.23.2",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "semver",
+      "version": "6.3.2",
+      "license": "ISC",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "source-map-js",
+      "version": "1.3.0",
+      "license": "BSD-3-Clause",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "typescript",
+      "version": "5.6.3",
+      "license": "Apache-2.0",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "update-browserslist-db",
+      "version": "1.4.1",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "vite",
+      "version": "5.4.11",
+      "license": "MIT",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "yallist",
+      "version": "3.1.1",
+      "license": "ISC",
+      "use": "frontend dependency, pinned in package-lock.json"
+    },
+    {
+      "name": "python",
+      "version": "3.12",
+      "license": "PSF-2.0",
+      "use": "backend runtime image"
     },
     {
       "name": "node",
       "version": "22",
       "license": "MIT",
-      "use": "frontend build runtime"
+      "use": "frontend build runtime image"
     },
     {
       "name": "postgresql",
@@ -111,13 +813,20 @@
       "use": "database image"
     },
     {
+      "name": "redis",
+      "version": "7.2",
+      "license": "BSD-3-Clause",
+      "use": "cache image"
+    },
+    {
       "name": "this package",
       "version": "1.0.0",
       "license": "MIT",
       "use": "original task code"
     }
   ],
+  "dependency_count": 137,
   "copyleft_dependency_count": 0,
-  "files_scanned": 34,
-  "secret_or_pii_hits": []
+  "files_scanned": 69,
+  "hits": []
 }

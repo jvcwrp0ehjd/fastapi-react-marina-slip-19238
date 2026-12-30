@@ -1,89 +1,148 @@
-"""Baseline marina service: catalog reads only.
+"""Marina service layer.
 
-The booking feature set (vessel fit, overlap guard, seasonal pricing,
-atomic harbor credit debit, late cancel ledger, statements) is the task
-to implement. Those entry points currently return HTTP 501.
+The baseline serves the slip catalog, dock summary, owner reads and
+health reporting. Reservation endpoints exist in the route table and
+answer 501 until the reservation feature is implemented.
 """
-from decimal import Decimal
+import copy
 
-from .errors import ApiError
+from .cache import CatalogCache
+from .catalog import build_catalog, build_summary, filter_slips
+from .config import load_settings
+from .errors import invalid, not_found, not_implemented
+from .health import deep_health, shallow_health
+from .observability import RequestMetrics
+from .pagination import page_payload, parse_page
+from .repositories import DockRepository, OwnerRepository, SlipRepository
+from .serialization import owner_view, slip_view
 from .store import Conn
+from .validation import float_field, int_field
 
-
-def money(cents):
-    return str((Decimal(cents) / Decimal(100)).quantize(Decimal("0.01")))
-
-
-def slip_view(row):
-    return {
-        "id": row["id"],
-        "code": row["code"],
-        "dock": row["dock"],
-        "max_length_m": row["max_length_m"],
-        "max_beam_m": row["max_beam_m"],
-        "max_draft_m": row["max_draft_m"],
-        "power_amps": row["power_amps"],
-    }
-
-
-def owner_view(row):
-    return {
-        "id": row["id"],
-        "display_name": row["display_name"],
-        "balance": money(row["balance_cents"]),
-        "balance_cents": row["balance_cents"],
-    }
+CATALOG_CACHE_KEY = "marina:catalog:v1"
 
 
 class MarinaService:
-    def __init__(self, db_path=None):
-        self.db_path = db_path
+    def __init__(self, db_path=None, settings=None, cache=None, metrics=None):
+        self.settings = settings or load_settings(db_path)
+        self.db_path = db_path or self.settings.sqlite_path
+        self.cache = cache or CatalogCache(self.settings)
+        self.metrics = metrics or RequestMetrics()
 
     def _conn(self):
-        return Conn(self.db_path)
+        return Conn(self.db_path, settings=self.settings)
+
+    def _read(self, work):
+        conn = self._conn()
+        try:
+            return work(conn)
+        finally:
+            conn.close()
 
     def health(self):
-        conn = self._conn()
-        try:
-            n = conn.execute("SELECT COUNT(*) AS n FROM slips").fetchone()["n"]
-            return {"status": "ok", "slips": n}
-        finally:
-            conn.close()
+        return self._read(
+            lambda conn: shallow_health(SlipRepository(conn).count())
+        )
 
-    def list_slips(self):
-        conn = self._conn()
-        try:
-            rows = conn.execute("SELECT * FROM slips ORDER BY id").fetchall()
-            return {"slips": [slip_view(r) for r in rows]}
-        finally:
-            conn.close()
+    def health_deep(self):
+        def work(conn):
+            return (
+                SlipRepository(conn).count(),
+                OwnerRepository(conn).count(),
+            )
+
+        slips, owners = self._read(work)
+        return deep_health(
+            self.settings, slips, owners, self.cache, self.metrics
+        )
+
+    def _catalog(self):
+        cached = self.cache.get(CATALOG_CACHE_KEY)
+        if cached is not None:
+            return cached
+
+        def work(conn):
+            repo = SlipRepository(conn)
+            return build_catalog(repo.list_all(), repo.amenities_by_slip())
+
+        payload = self._read(work)
+        self.cache.put(CATALOG_CACHE_KEY, payload)
+        return payload
+
+    def list_slips(self, query=None):
+        query = query or {}
+        dock = query.get("dock") or None
+        if dock is not None and dock not in ("A", "B", "C", "D"):
+            raise invalid("invalid_dock", "dock must be one of A, B, C, D")
+        min_power = None
+        if query.get("min_power") is not None:
+            min_power = int_field(query, "min_power")
+        min_length = None
+        if query.get("min_length_m") is not None:
+            min_length = float_field(query, "min_length_m")
+        catalog = copy.deepcopy(self._catalog())
+        slips = filter_slips(
+            catalog["slips"],
+            dock=dock,
+            min_power=min_power,
+            min_length=min_length,
+        )
+        return {"slips": slips, "count": len(slips)}
+
+    def get_slip(self, slip_id):
+        def work(conn):
+            repo = SlipRepository(conn)
+            row = repo.get(slip_id)
+            if row is None:
+                raise not_found("slip_not_found", "slip not found")
+            return slip_view(row, repo.amenities_for(slip_id))
+
+        return self._read(work)
+
+    def catalog_summary(self):
+        def work(conn):
+            docks = DockRepository(conn)
+            slips = SlipRepository(conn)
+            return build_summary(
+                docks.list_all(),
+                docks.slip_counts(),
+                slips.list_all(),
+                slips.amenity_rows(),
+            )
+
+        return self._read(work)
+
+    def list_owners(self, query=None):
+        limit, offset = parse_page(query, self.settings)
+
+        def work(conn):
+            repo = OwnerRepository(conn)
+            return repo.list_page(limit, offset), repo.count()
+
+        rows, total = self._read(work)
+        return page_payload(
+            [owner_view(row) for row in rows], total, limit, offset
+        )
 
     def get_owner(self, owner_id):
-        conn = self._conn()
-        try:
-            row = conn.execute(
-                "SELECT * FROM owners WHERE id = ?", (owner_id,)
-            ).fetchone()
+        def work(conn):
+            row = OwnerRepository(conn).get(owner_id)
             if row is None:
-                raise ApiError(404, "owner_not_found", "owner not found")
+                raise not_found("owner_not_found", "owner not found")
             return owner_view(row)
-        finally:
-            conn.close()
 
-    def _not_built(self):
-        raise ApiError(501, "feature_not_implemented", "booking feature not implemented yet")
+        return self._read(work)
 
     def availability(self, slip_id, arrive_at, depart_at):
-        self._not_built()
+        raise not_implemented("slip availability")
 
     def create_reservation(self, payload):
-        self._not_built()
+        raise not_implemented("reservation booking")
 
     def get_reservation(self, reservation_id):
-        self._not_built()
+        raise not_implemented("reservation lookup")
 
     def cancel_reservation(self, reservation_id, payload):
-        self._not_built()
+        raise not_implemented("reservation cancellation")
 
     def statement(self, owner_id, month):
-        self._not_built()
+        raise not_implemented("monthly statement")

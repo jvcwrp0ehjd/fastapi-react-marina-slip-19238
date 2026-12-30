@@ -88,6 +88,27 @@ class MarinaBehaviorTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_catalog_summary_and_deep_health(self):
+        status, body = self.call("GET", "/catalog/summary")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["slip_count"], 24)
+        self.assertEqual(len(body["docks"]), 4)
+        self.assertIn("amenity_counts", body)
+        status, body = self.call("GET", "/health/deep")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["database"]["engine"], "sqlite")
+        self.assertEqual(body["cache"]["backend"], "memory")
+        self.assertTrue(body["cache"]["reachable"])
+        status, body = self.call("GET", "/slips/1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["code"], "A01")
+        self.assertTrue(body["amenities"])
+        status, body = self.call("GET", "/owners", {"limit": "3", "offset": "0"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["total"], 48)
+        self.assertEqual(len(body["items"]), 3)
+        self.assertTrue(body["has_more"])
+
     # Vessel fit gating.
     def test_fit_length_rejected_422(self):
         status, body = self.book(vessel_length_m=12.5)
@@ -334,7 +355,10 @@ class MarinaBehaviorTest(unittest.TestCase):
         payload = json.loads(sent[1]["body"].decode())
         self.assertEqual(payload["total"], "113.00")
 
-    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "fastapi not installed")
+    @unittest.skipUnless(
+        importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"),
+        "fastapi test client dependencies not installed",
+    )
     def test_fastapi_transport(self):
         os.environ["MARINA_DB"] = self.db_path
         from fastapi.testclient import TestClient

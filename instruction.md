@@ -3,14 +3,16 @@
 ## Context
 
 The workspace contains a working baseline for a community marina: a
-FastAPI backend with a seeded slip catalog and harbor credit balances,
-plus a React 18 slip map that lists slips read only. Booking does not
-exist yet. The booking, cancellation and statement endpoints return
-HTTP 501, and the UI has no booking flow.
+FastAPI backend with a seeded slip catalog, dock and amenity data,
+harbor credit balances, catalog caching and health reporting, plus a
+React 18 slip map with dock and power filters and an owner balance
+lookup. Booking does not exist yet. The availability, booking,
+cancellation and statement endpoints return HTTP 501, and the UI has
+no booking flow.
 
 All data is synthetic and deterministic. The seed (seed=519238) creates
-24 slips, 48 vessel owners and 180 completed historical stays from
-2025. Owner 1 starts with 1000.00 harbor credits, owner 2 with 50.00
+4 docks, 24 slips, 48 vessel owners and 180 completed historical
+stays from 2025. Owner 1 starts with 1000.00 harbor credits, owner 2 with 50.00
 and owner 3 with 500.00. Slip A01 (id 1) accepts vessels up to 12 m
 long, 4 m beam and 2 m draft with 50A shore power. Slip A02 (id 2)
 accepts up to 8 m, 3 m and 1.5 m with 30A shore power.
@@ -23,9 +25,15 @@ the React UI, without breaking the catalog, health or owner endpoints.
 ### API contract
 
 1. `GET /health` returns `{"status": "ok", "slips": 24}`.
-2. `GET /slips` returns the slip catalog.
+   `GET /health/deep` also reports which database engine and cache
+   backend answered.
+2. `GET /slips` returns the slip catalog, with optional `dock`,
+   `min_power` and `min_length_m` filters. `GET /slips/{id}` returns
+   one slip with its amenities, and `GET /catalog/summary` returns
+   dock, power and amenity counts.
 3. `GET /owners/{id}` returns the owner and current balance. Unknown
-   owners return 404.
+   owners return 404. `GET /owners` lists owners with `limit` and
+   `offset` pagination.
 4. `GET /slips/{id}/availability?arrive_at=...&depart_at=...` returns
    whether the slip is free for that range plus any conflicts.
 5. `POST /reservations` books a stay. Body fields: `owner_id`,
@@ -101,23 +109,37 @@ bash verifier/run_verifier.sh nop
 
 The verifier copies the baseline workspace to a temp tree, applies the
 requested implementation, and runs behavior tests against it. The
-backend dispatch layer also runs under FastAPI when the pinned
-dependencies are installed, and under a standard library ASGI fallback
-with the identical contract when they are not.
+offline run is pinned to a SQLite file and an in memory cache so it
+stays deterministic. The backend dispatch layer also runs under
+FastAPI when the pinned dependencies are installed, and under a
+standard library ASGI fallback with the identical contract when they
+are not.
+
+Milestone checkpoints under `checkpoints/` run the same behavior
+tests in four stages against the workspace as it stands, following
+the dependency order in `milestones/DAG.json`.
 
 With Docker:
 
 ```bash
 docker compose up --build
+docker compose --profile verify run --rm verify
 ```
 
-This builds the React UI, serves it from the FastAPI app on port 8000,
-and starts PostgreSQL 16 with `workspace/db/schema.sql` applied. The
-schema carries a database level exclusion constraint that rejects
-overlapping confirmed stays on the same slip. Set `DATABASE_URL` to
-run the app against PostgreSQL through the pg8000 driver; without it
-the app uses a local SQLite file, which is the deterministic offline
-mode the verifier exercises.
+The Compose stack runs four services on an internal network. The api
+service builds the React UI, installs the pinned Python lock file
+with the pg8000 PostgreSQL driver and the redis-py cache driver, and
+serves the UI and API on port 8000. The db service runs PostgreSQL 16
+with `workspace/db/schema.sql` applied, and the api seeds the
+synthetic fixtures into PostgreSQL on first boot. The cache service
+runs Redis 7.2 and holds the slip catalog cache. The verify service
+checks the api, db and cache containers from inside the internal
+network, including a deep health response that names the PostgreSQL
+engine and the Redis cache backend that answered. The schema carries
+a database level exclusion constraint that rejects overlapping
+confirmed stays on the same slip. Without `DATABASE_URL` and
+`REDIS_URL` the app uses a local SQLite file and an in memory cache,
+which is the deterministic offline mode the verifier exercises.
 
 ## Acceptance criteria
 
@@ -127,6 +149,8 @@ mode the verifier exercises.
    from seed=519238.
 3. The verifier covers fit, overlap, pricing, concurrent debit safety,
    late cancel fees, statements, UI logic and catalog regression.
+   The Compose verify service proves the api, PostgreSQL and Redis
+   containers answer each other on the internal network.
 4. Incomplete or cheating implementations fail; a second, structurally
    different correct implementation passes.
 5. Provenance and licensing are documented, with an SPDX inventory and

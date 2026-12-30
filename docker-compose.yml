@@ -1,18 +1,26 @@
 services:
-  app:
+  api:
     build: .
+    image: fastapi-react-marina-slip-19238:api
     ports:
       - "8000:8000"
     environment:
-      # Remove DATABASE_URL to run the app on its local SQLite file,
-      # which is the deterministic offline mode the verifier exercises.
       DATABASE_URL: postgresql://marina:${MARINA_DB_PASSWORD:-marina}@db:5432/marina
+      REDIS_URL: redis://cache:6379/0
       MARINA_DB: /data/marina.db
-    volumes:
-      - app-data:/data
     depends_on:
       db:
         condition: service_healthy
+      cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - harbor
+      - edge
   db:
     image: postgres:16-alpine
     environment:
@@ -26,8 +34,48 @@ services:
       test: ["CMD-SHELL", "pg_isready -U marina -d marina"]
       interval: 2s
       timeout: 2s
-      retries: 15
+      retries: 20
+    networks:
+      - harbor
+  cache:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cache-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks:
+      - harbor
+  verify:
+    image: python:3.12-slim
+    profiles: ["verify"]
+    environment:
+      API_URL: http://api:8000
+      DB_HOST: db
+      DB_PORT: "5432"
+      CACHE_HOST: cache
+      CACHE_PORT: "6379"
+    volumes:
+      - ./verifier:/verify:ro
+    command: ["python3", "-B", "/verify/live_check.py"]
+    depends_on:
+      api:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    networks:
+      - harbor
+
+networks:
+  harbor:
+    internal: true
+  edge:
 
 volumes:
-  app-data:
   db-data:
+  cache-data:

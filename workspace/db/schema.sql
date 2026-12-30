@@ -1,18 +1,30 @@
 -- PostgreSQL 16 schema for the marina slip reservation stack.
--- The exclusion constraint is the database level overlap guard for
--- confirmed stays: half open [arrive_at, depart_at) ranges on the same
--- slip may touch but never overlap. btree_gist ships with PostgreSQL
--- under the PostgreSQL License.
+-- This file is the single schema definition. The offline SQLite mode
+-- derives its tables from the same text. btree_gist ships with
+-- PostgreSQL under the PostgreSQL License.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TABLE IF NOT EXISTS docks (
+    code TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    walk_minutes INTEGER NOT NULL CHECK (walk_minutes >= 0)
+);
 
 CREATE TABLE IF NOT EXISTS slips (
     id INTEGER PRIMARY KEY,
     code TEXT UNIQUE NOT NULL,
-    dock TEXT NOT NULL,
-    max_length_m DOUBLE PRECISION NOT NULL,
-    max_beam_m DOUBLE PRECISION NOT NULL,
-    max_draft_m DOUBLE PRECISION NOT NULL,
-    power_amps INTEGER NOT NULL
+    dock TEXT NOT NULL REFERENCES docks(code),
+    max_length_m DOUBLE PRECISION NOT NULL CHECK (max_length_m > 0),
+    max_beam_m DOUBLE PRECISION NOT NULL CHECK (max_beam_m > 0),
+    max_draft_m DOUBLE PRECISION NOT NULL CHECK (max_draft_m > 0),
+    power_amps INTEGER NOT NULL CHECK (power_amps IN (0, 30, 50))
+);
+
+CREATE TABLE IF NOT EXISTS slip_amenities (
+    slip_id INTEGER NOT NULL REFERENCES slips(id),
+    amenity TEXT NOT NULL,
+    PRIMARY KEY (slip_id, amenity)
 );
 
 CREATE TABLE IF NOT EXISTS owners (
@@ -53,13 +65,17 @@ CREATE TABLE IF NOT EXISTS ledger (
     memo TEXT NOT NULL DEFAULT ''
 );
 
+CREATE INDEX IF NOT EXISTS idx_slips_dock ON slips(dock, id);
+CREATE INDEX IF NOT EXISTS idx_amenities_slip ON slip_amenities(slip_id);
 CREATE INDEX IF NOT EXISTS idx_res_slip_time
     ON reservations(slip_id, arrive_at, depart_at);
+CREATE INDEX IF NOT EXISTS idx_res_owner_time
+    ON reservations(owner_id, arrive_at);
 CREATE INDEX IF NOT EXISTS idx_ledger_owner_time
     ON ledger(owner_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ledger_reservation
+    ON ledger(reservation_id, id);
 
--- Confirmed stay overlap guard. Casts keep the stored ISO text columns
--- comparable as timestamps inside the exclusion constraint.
 DO $$
 BEGIN
     IF NOT EXISTS (

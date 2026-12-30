@@ -3,12 +3,18 @@
 # Copies the baseline workspace to a temp tree, applies the requested
 # implementation patch, then runs the API behavior tests and the Node UI
 # logic tests against that copy. Exit code is the verifier verdict.
+# The offline run is pinned to SQLite and the memory cache so results
+# stay deterministic regardless of the surrounding environment.
 set -u
 MODE="${1:-reference}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHON="${PYTHON:-python3}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+export PYTHONDONTWRITEBYTECODE=1
+export MARINA_DB="$WORK/marina.db"
+unset DATABASE_URL
+unset REDIS_URL
 
 mkdir -p "$WORK/tree"
 cp -r "$ROOT/workspace" "$WORK/tree/workspace"
@@ -18,7 +24,7 @@ case "$MODE" in
     (cd "$WORK/tree" && patch -p1 --quiet < "$ROOT/solution/reference.patch") || exit 2
     ;;
   alt)
-    (cd "$WORK/tree" && patch -p1 --quiet < "$ROOT/solution/alt_impl/alt_impl.patch") || exit 2
+    (cd "$WORK/tree" && patch -p1 --quiet < "$ROOT/solution/alt_impl.patch") || exit 2
     ;;
   nop)
     ;;
@@ -30,10 +36,10 @@ esac
 
 echo "verifier mode: $MODE"
 "$PYTHON" --version
-"$PYTHON" -c "import importlib.util; print('fastapi installed:', bool(importlib.util.find_spec('fastapi')))"
+"$PYTHON" -B -c "import importlib.util; print('fastapi installed:', bool(importlib.util.find_spec('fastapi')))"
 node --version
 
-MARINA_ROOT="$WORK/tree" "$PYTHON" -m unittest discover \
+MARINA_ROOT="$WORK/tree" "$PYTHON" -B -m unittest discover \
   -s "$ROOT/verifier" -p "test_marina_behavior.py" -v
 API_STATUS=$?
 

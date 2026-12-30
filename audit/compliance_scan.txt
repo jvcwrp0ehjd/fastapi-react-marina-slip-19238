@@ -1,13 +1,13 @@
-command: /tmp/venv19238/bin/python verifier/compliance_scan.py
-date_utc: 2026-12-28T17:47:26Z
+command: /tmp/venvlock/bin/python -B verifier/compliance_scan.py
+date_utc: 2026-12-30T20:08:53Z
 python: Python 3.12.3
 node: v24.22.1
 docker: unavailable in this sandbox, container stack provided but not executed here
 database_mode: sqlite offline deterministic, seed=519238
 ---
-files scanned: 34
-dependencies inventoried: 19
+files scanned: 69
+dependencies inventoried: 137
 copyleft dependencies: 0
-secret or PII pattern hits: 0
-licenses present: Apache-2.0, BSD-3-Clause, MIT, PSF-2.0, PostgreSQL
+compliance hits: 0
+licenses present: Apache-2.0, Apache-2.0 AND BSD-3-Clause, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MIT OR Apache-2.0, MIT-0, PSF-2.0, PostgreSQL
 exit_code=0

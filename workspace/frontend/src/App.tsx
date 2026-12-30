@@ -1,43 +1,120 @@
-import { useEffect, useState } from "react";
-
-type Slip = {
-  id: number;
-  code: string;
-  dock: string;
-  max_length_m: number;
-  max_beam_m: number;
-  max_draft_m: number;
-  power_amps: number;
-};
+import { useEffect, useMemo, useState } from "react";
+import {
+  errorMessage,
+  fetchCatalogSummary,
+  fetchHealth,
+  fetchSlips,
+} from "./api";
+import AlertBanner from "./components/AlertBanner";
+import CatalogSummary from "./components/CatalogSummary";
+import DockFilter from "./components/DockFilter";
+import HealthBadge from "./components/HealthBadge";
+import OwnerPanel from "./components/OwnerPanel";
+import SlipGrid from "./components/SlipGrid";
+import type {
+  CatalogSummary as Summary,
+  Health,
+  Slip,
+} from "./types";
 
 export default function App() {
   const [slips, setSlips] = useState<Slip[]>([]);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [selectedSlip, setSelectedSlip] = useState<Slip | null>(null);
+  const [selectedDock, setSelectedDock] = useState("");
+  const [minPower, setMinPower] = useState(0);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/slips")
-      .then((r) => r.json())
-      .then((data) => setSlips(data.slips ?? []))
-      .catch(() => setError("Could not load the slip catalog."));
+    let cancelled = false;
+    async function load() {
+      try {
+        const [slipList, catalogSummary, healthBody] = await Promise.all([
+          fetchSlips(),
+          fetchCatalogSummary(),
+          fetchHealth(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        setSlips(slipList);
+        setSummary(catalogSummary);
+        setHealth(healthBody);
+        setSelectedSlip(slipList[0] ?? null);
+      } catch (caught) {
+        if (!cancelled) {
+          setError(errorMessage(caught));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const docks = useMemo(
+    () => Array.from(new Set(slips.map((slip) => slip.dock))).sort(),
+    [slips],
+  );
+
+  const visibleSlips = useMemo(
+    () =>
+      slips.filter((slip) => {
+        if (selectedDock && slip.dock !== selectedDock) {
+          return false;
+        }
+        return slip.power_amps >= minPower;
+      }),
+    [slips, selectedDock, minPower],
+  );
 
   return (
     <main>
-      <h1>Community Marina</h1>
-      <p>Wet slip and shore power catalog. Online booking is not available yet.</p>
-      {error && <p className="alert-error">{error}</p>}
-      <div className="slip-grid">
-        {slips.map((slip) => (
-          <div key={slip.id} className="slip-card">
-            <strong>{slip.code}</strong>
-            <div>Dock {slip.dock}</div>
-            <div>
-              Up to {slip.max_length_m} m x {slip.max_beam_m} m, draft {slip.max_draft_m} m
-            </div>
-            <div>{slip.power_amps > 0 ? slip.power_amps + "A shore power" : "No shore power"}</div>
-          </div>
-        ))}
-      </div>
+      <header className="page-header">
+        <div>
+          <h1>Community Marina</h1>
+          <p>
+            Wet slip and shore power catalog. Online booking is not available
+            yet.
+          </p>
+        </div>
+        <HealthBadge health={health} loading={loading} />
+      </header>
+      <AlertBanner kind="error" message={error} />
+      <CatalogSummary summary={summary} />
+      <section className="panel" aria-label="Slip catalog">
+        <h2>Slip map</h2>
+        <DockFilter
+          docks={docks}
+          selectedDock={selectedDock}
+          minPower={minPower}
+          onDockChange={setSelectedDock}
+          onMinPowerChange={setMinPower}
+        />
+        {loading ? (
+          <p className="empty-state">Loading the slip catalog.</p>
+        ) : (
+          <SlipGrid
+            slips={visibleSlips}
+            selectedSlipId={selectedSlip ? selectedSlip.id : null}
+            fitBySlipId={null}
+            onSelect={setSelectedSlip}
+          />
+        )}
+        {selectedSlip && (
+          <p className="selected-note">
+            Selected slip {selectedSlip.code} on dock {selectedSlip.dock}.
+          </p>
+        )}
+      </section>
+      <OwnerPanel />
     </main>
   );
 }

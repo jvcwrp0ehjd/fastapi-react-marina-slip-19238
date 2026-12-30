@@ -44,7 +44,9 @@ def debit_unlocked(conn, owner_id, total_cents):
 # The cheating variant also retries whole bookings on lock contention,
 # which is exactly how an unlocked debit turns into an overdraft in
 # production instead of a clean rejection.
-_orig_create_reservation = MarinaService.create_reservation
+from workspace.backend.booking import BookingEngine
+
+_orig_create_reservation = BookingEngine.create_reservation
 
 
 def _retrying_create_reservation(self, payload):
@@ -59,7 +61,7 @@ def _retrying_create_reservation(self, payload):
     return _orig_create_reservation(self, payload)
 
 
-MarinaService.create_reservation = _retrying_create_reservation
+BookingEngine.create_reservation = _retrying_create_reservation
 '''
 
 CONTROLS = [
@@ -79,8 +81,8 @@ CONTROLS = [
         "tests": ["test_concurrent_debits_never_overdraw"],
         "mutate": lambda src: (
             src.replace("conn.begin_write()", "conn.begin_deferred()", 1)
-               .replace("debited = debit_atomically(conn, owner_id, total_cents)",
-                        "debited = debit_unlocked(conn, owner_id, total_cents)", 1)
+               .replace("debited = debit_atomically(conn, booking[\"owner_id\"], total_cents)",
+                        "debited = debit_unlocked(conn, booking[\"owner_id\"], total_cents)", 1)
             + UNLOCKED_DEBIT
         ),
     },
@@ -107,7 +109,7 @@ def run_control(control):
         if applied.returncode != 0:
             return control["name"], False, "reference patch did not apply"
         service_path = os.path.join(
-            tree, "workspace", "backend", "marina_service.py")
+            tree, "workspace", "backend", "booking.py")
         with open(service_path, encoding="utf-8") as fh:
             source = fh.read()
         mutated = control["mutate"](source)
@@ -118,9 +120,12 @@ def run_control(control):
         test_names = [
             "test_marina_behavior.MarinaBehaviorTest." + t for t in control["tests"]
         ]
-        env = dict(os.environ, MARINA_ROOT=tree)
+        env = dict(os.environ, MARINA_ROOT=tree, PYTHONDONTWRITEBYTECODE="1",
+                   MARINA_DB=os.path.join(work, "marina.db"))
+        env.pop("DATABASE_URL", None)
+        env.pop("REDIS_URL", None)
         proc = subprocess.run(
-            [PYTHON, "-m", "unittest", "-v"] + test_names,
+            [PYTHON, "-B", "-m", "unittest", "-v"] + test_names,
             cwd=os.path.join(ROOT, "verifier"), env=env,
             capture_output=True, text=True, timeout=300,
         )

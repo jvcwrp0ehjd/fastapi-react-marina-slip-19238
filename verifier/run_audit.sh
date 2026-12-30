@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # Regenerate every audit artifact from real executions in this sandbox.
 # Docker is not required: the verifier runs offline against SQLite and
-# the standard library ASGI fallback, plus the real FastAPI app through
-# TestClient when the pinned dependencies are installed. The Dockerfile
-# and docker-compose.yml provide the containerized PostgreSQL 16 stack.
+# the memory cache, plus the real FastAPI app through TestClient when
+# the pinned dependencies are installed. The Dockerfile and
+# docker-compose.yml provide the containerized api, PostgreSQL, Redis
+# and verify stack for live cross container checks.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 PYTHON="${PYTHON:-python3}"
 mkdir -p audit
+export PYTHONDONTWRITEBYTECODE=1
+export MARINA_DB="$(mktemp -u).db"
+unset DATABASE_URL
+unset REDIS_URL
 
 header() {
   echo "command: $1"
@@ -34,7 +39,7 @@ header() {
 {
   header "PYTHON=$PYTHON bash verifier/run_verifier.sh reference"
   echo "seed determinism check (two fresh databases, seed=519238):"
-  "$PYTHON" - <<'PYEOF'
+  "$PYTHON" -B - <<'PYEOF'
 import hashlib, os, sqlite3, sys, tempfile
 sys.path.insert(0, os.getcwd())
 from workspace.backend.store import init_db
@@ -58,7 +63,7 @@ PYEOF
     BUILD_WORK="$(mktemp -d)"
     cp -r workspace "$BUILD_WORK/workspace"
     (cd "$BUILD_WORK" && patch -p1 --quiet < "$ROOT/solution/reference.patch")
-    (cd "$BUILD_WORK/workspace/frontend" && npm ci --no-audit --no-fund 2>&1 | tail -2 && npm run build 2>&1)
+    (cd "$BUILD_WORK/workspace/frontend" && npm ci --no-audit --no-fund >"$BUILD_WORK/npm-ci.log" 2>&1 && tail -n 2 "$BUILD_WORK/npm-ci.log" && npm run build 2>&1)
     echo "frontend_build_exit=$?"
     rm -rf "$BUILD_WORK"
   else
@@ -74,15 +79,21 @@ PYEOF
 
 {
   header "PYTHON=$PYTHON $PYTHON verifier/negative_controls.py"
-  PYTHON="$PYTHON" "$PYTHON" verifier/negative_controls.py 2>&1
+  PYTHON="$PYTHON" "$PYTHON" -B verifier/negative_controls.py 2>&1
   echo "exit_code=$?"
 } > audit/negative_controls.txt
 
 {
-  header "$PYTHON verifier/compliance_scan.py"
-  "$PYTHON" verifier/compliance_scan.py 2>&1
+  header "$PYTHON -B verifier/compliance_scan.py"
+  "$PYTHON" -B verifier/compliance_scan.py 2>&1
   echo "exit_code=$?"
 } > audit/compliance_scan.txt
+
+{
+  header "$PYTHON -B verifier/package_stats.py"
+  "$PYTHON" -B verifier/package_stats.py 2>&1
+  echo "exit_code=$?"
+} > audit/package_stats.txt
 
 find . -type f \
   -not -path "./.git/*" \
@@ -97,8 +108,13 @@ find . -type f \
   | xargs sha256sum > audit/SHA256SUMS
 
 echo "audit artifacts written"
-sha256sum -c audit/SHA256SUMS | tail -3
-echo "sha256sum_check_exit=$?"
+SHA_OUT="$(mktemp)"
+sha256sum -c audit/SHA256SUMS >"$SHA_OUT" 2>&1
+SHA_STATUS=$?
+tail -n 3 "$SHA_OUT"
+rm -f "$SHA_OUT"
+echo "sha256sum_check_exit=$SHA_STATUS"
 grep -E "Ran [0-9]+ tests|VERIFIER|exit_code|UI logic" audit/nop_result.txt audit/oracle_result.txt audit/alt_impl_result.txt
 grep -E "negative control|rejected:" audit/negative_controls.txt
 cat audit/compliance_scan.txt
+cat audit/package_stats.txt

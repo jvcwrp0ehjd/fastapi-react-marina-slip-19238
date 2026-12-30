@@ -6,20 +6,30 @@ stack:
   backend: FastAPI 0.115.6 on Python 3.12
   frontend: React 18.3.1 with Vite 5.4.11 and TypeScript 5.6.3
   database: PostgreSQL 16 in Compose, SQLite for offline deterministic runs
+  cache: Redis 7.2 in Compose, in memory cache for offline runs
 seed: 519238
 instruction: instruction.md
 workspace: workspace
 solution:
   reference: solution/solve.sh
   reference_patch: solution/reference.patch
-  alt_impl: solution/alt_impl/apply_alt_impl.sh
-  alt_impl_patch: solution/alt_impl/alt_impl.patch
+  alt_impl: solution/apply_alt_impl.sh
+  alt_impl_patch: solution/alt_impl.patch
 verifier:
   entry: verifier/run_verifier.sh
   behavior_tests: verifier/test_marina_behavior.py
   ui_logic_tests: verifier/test_ui_logic.mjs
   negative_controls: verifier/negative_controls.py
   compliance_scan: verifier/compliance_scan.py
+  package_stats: verifier/package_stats.py
+  live_check: verifier/live_check.py
+milestones: milestones/DAG.json
+checkpoints:
+  - checkpoints/m1/verify.sh
+  - checkpoints/m2/verify.sh
+  - checkpoints/m3/verify.sh
+  - checkpoints/m4/verify.sh
+rubric: rubric.yaml
 audit:
   - audit/nop_result.txt
   - audit/oracle_result.txt
@@ -27,5 +37,6 @@ audit:
   - audit/negative_controls.txt
   - audit/spdx_inventory.json
   - audit/compliance_scan.txt
+  - audit/package_stats.txt
   - audit/SHA256SUMS
 license: MIT
