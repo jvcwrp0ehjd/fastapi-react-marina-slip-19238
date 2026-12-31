@@ -41,7 +41,7 @@ def python_orphans():
         if filename.endswith(".py"):
             modules[filename[:-3]] = os.path.join(backend, filename)
     reachable = set()
-    stack = ["main", "seed_marina"]
+    stack = ["main"]
     while stack:
         name = stack.pop()
         if name in reachable or name not in modules:

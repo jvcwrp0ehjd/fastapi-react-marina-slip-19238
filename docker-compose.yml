@@ -50,10 +50,13 @@ services:
     networks:
       - harbor
   verify:
-    image: python:3.12-slim
+    build: .
+    image: fastapi-react-marina-slip-19238:verify
     profiles: ["verify"]
     environment:
       API_URL: http://api:8000
+      DATABASE_URL: postgresql://marina:${MARINA_DB_PASSWORD:-marina}@db:5432/marina
+      REDIS_URL: redis://cache:6379/0
       DB_HOST: db
       DB_PORT: "5432"
       CACHE_HOST: cache

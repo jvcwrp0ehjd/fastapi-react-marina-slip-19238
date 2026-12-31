@@ -4,7 +4,7 @@ workspace/db/schema.sql is the only schema definition in the package.
 PostgreSQL executes it as written. The offline SQLite mode derives its
 tables from the same text with a small, explicit translation: serial
 primary keys become integer primary keys, double precision becomes
-real, and PostgreSQL only statements (the extension and the exclusion
+real, timestamptz becomes text, and PostgreSQL only statements (the extension and the exclusion
 constraint block) are skipped. One source file means the two modes can
 never drift apart through a duplicated schema copy.
 """
@@ -111,6 +111,9 @@ def sqlite_statements(path=None):
         )
         translated = re.sub(
             r"\bDOUBLE\s+PRECISION\b", "REAL", translated, flags=re.IGNORECASE
+        )
+        translated = re.sub(
+            r"\bTIMESTAMPTZ\b", "TEXT", translated, flags=re.IGNORECASE
         )
         result.append(translated)
     return result

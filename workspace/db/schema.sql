@@ -43,8 +43,8 @@ CREATE TABLE IF NOT EXISTS reservations (
     vessel_beam_m DOUBLE PRECISION NOT NULL,
     vessel_draft_m DOUBLE PRECISION NOT NULL,
     power_amps INTEGER NOT NULL,
-    arrive_at TEXT NOT NULL,
-    depart_at TEXT NOT NULL,
+    arrive_at TIMESTAMPTZ NOT NULL,
+    depart_at TIMESTAMPTZ NOT NULL,
     nights INTEGER NOT NULL,
     dockage_cents INTEGER NOT NULL,
     power_cents INTEGER NOT NULL,
@@ -84,7 +84,7 @@ BEGIN
         ALTER TABLE reservations ADD CONSTRAINT reservations_no_overlap
             EXCLUDE USING gist (
                 slip_id WITH =,
-                tsrange(arrive_at::timestamp, depart_at::timestamp, '[)') WITH &&
+                tstzrange(arrive_at, depart_at, '[)') WITH &&
             ) WHERE (status = 'confirmed');
     END IF;
 END $$;

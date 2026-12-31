@@ -1,8 +1,10 @@
 """Date and time parsing helpers for ISO 8601 values.
 
-Stored timestamps are naive UTC ISO strings. Inputs may carry a Z
-suffix or an explicit offset; both are normalised to naive UTC so text
-comparison in storage stays chronological.
+API timestamps are naive UTC ISO strings. Inputs may carry a Z
+suffix or an explicit offset; both are normalised to naive UTC.
+PostgreSQL timestamptz columns come back as aware datetimes and are
+normalised the same way, so storage comparisons stay chronological
+in both database modes.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +12,10 @@ from .errors import invalid
 
 
 def parse_datetime(value, field):
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
     if not value or not isinstance(value, str):
         raise invalid(
             "invalid_datetime", field + " is required as an ISO datetime"

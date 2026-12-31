@@ -21,14 +21,14 @@ from .http_util import (
 from .marina_service import MarinaService
 from .observability import configure_logging, log_event, new_request_id
 from .routing import fastapi_routes, match
-from .store import init_db
+from .seed_marina import seed_database
 
 DB_PATH = os.environ.get("MARINA_DB", "marina.db")
 
 
 def make_service(db_path=None):
     settings = load_settings(db_path)
-    init_db(db_path, settings=settings)
+    seed_database(db_path, settings=settings)
     return MarinaService(db_path, settings=settings)
 
 

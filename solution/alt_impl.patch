@@ -65,10 +65,10 @@ index 248e469..e726858 100644
 +        return self.engine.statement(owner_id, month)
 diff --git a/workspace/backend/reservation_engine.py b/workspace/backend/reservation_engine.py
 new file mode 100644
-index 0000000..62767ab
+index 0000000..9aa0d4f
 --- /dev/null
 +++ b/workspace/backend/reservation_engine.py
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,348 @@
 +"""Alternative reservation engine.
 +
 +This second implementation reaches the same contract through different
@@ -89,6 +89,10 @@ index 0000000..62767ab
 +
 +
 +def _parse(value, field):
++    if isinstance(value, datetime):
++        if value.tzinfo is not None:
++            return value.astimezone(timezone.utc).replace(tzinfo=None)
++        return value
 +    if not isinstance(value, str) or not value.strip():
 +        raise ApiError(422, "invalid_datetime", field + " is required")
 +    try:

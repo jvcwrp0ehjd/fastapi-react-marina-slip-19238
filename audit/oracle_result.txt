@@ -1,5 +1,5 @@
 command: PYTHON=/tmp/venvlock/bin/python bash verifier/run_verifier.sh reference
-date_utc: 2026-12-30T20:08:41Z
+date_utc: 2026-12-31T04:20:57Z
 python: Python 3.12.3
 node: v24.22.1
 docker: unavailable in this sandbox, container stack provided but not executed here
@@ -23,11 +23,11 @@ test_cross_season_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_cr
 test_double_cancel_409_and_rebook_after_cancel (test_marina_behavior.MarinaBehaviorTest.test_double_cancel_409_and_rebook_after_cancel) ... ok
 test_early_cancel_full_refund (test_marina_behavior.MarinaBehaviorTest.test_early_cancel_full_refund) ... ok
 test_exact_fit_boundary_allowed (test_marina_behavior.MarinaBehaviorTest.test_exact_fit_boundary_allowed) ... ok
-test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "61795638507e4282", "status": 201}
+test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "81143d38e68d4304", "status": 201}
 ok
-test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "0da1feab67b545f6", "status": 201}
-{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "4ddc6bdafd7a41fe", "status": 422}
-{"event": "http_request", "method": "GET", "path": "/slips", "request_id": "b9cd5c6e51044cdf", "status": 200}
+test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "f53a65971ff74c7b", "status": 201}
+{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "a3f4c788595e4bb2", "status": 422}
+{"event": "http_request", "method": "GET", "path": "/slips", "request_id": "be1b5c000d634181", "status": 200}
 ok
 test_fit_beam_and_draft_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_beam_and_draft_rejected_422) ... ok
 test_fit_length_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_length_rejected_422) ... ok
@@ -45,7 +45,7 @@ test_statement_sums_match_ledger (test_marina_behavior.MarinaBehaviorTest.test_s
 test_unknown_owner_and_slip_404 (test_marina_behavior.MarinaBehaviorTest.test_unknown_owner_and_slip_404) ... ok
 
 ----------------------------------------------------------------------
-Ran 24 tests in 0.374s
+Ran 24 tests in 0.553s
 
 OK
 ok - peak estimate matches server pricing
@@ -60,7 +60,7 @@ VERIFIER PASS mode=reference
 exit_code=0
 --- frontend production build (reference tree, temp copy)
 
-added 67 packages in 1s
+added 67 packages in 2s
 
 > marina-slip-ui@1.0.0 build
 > tsc -b && vite build
@@ -73,5 +73,5 @@ computing gzip size...
 dist/index.html                   0.42 kB │ gzip:  0.28 kB
 dist/assets/index-B65gOdHf.css    4.31 kB │ gzip:  1.39 kB
 dist/assets/index-C4i7tReK.js   156.96 kB │ gzip: 50.36 kB
-✓ built in 1.25s
+✓ built in 1.54s
 frontend_build_exit=0

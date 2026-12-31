@@ -1,24 +1,30 @@
 """Cross container live check for the Compose stack.
 
 Runs inside the verify container on the internal network and talks to
-the api, db and cache containers by service name. It uses only the
-Python standard library: HTTP requests to the api service, a TCP
-connection to the database port, and a RESP ping to the cache. The
-deep health endpoint proves the api itself reached PostgreSQL through
-pg8000 and Redis through redis-py, because it reports the engine and
-cache backend that answered.
+the api, db and cache containers by service name. Beyond HTTP checks
+against the api, it performs real infrastructure read and write work
+with the same pinned drivers the api uses: it creates a probe table
+in the live PostgreSQL database, inserts a row and reads the count
+back through pg8000, and it writes and reads a probe key in the live
+Redis cache through redis-py. The deep health endpoint additionally
+proves the api itself reached PostgreSQL and Redis, because it
+reports the engine and cache backend that answered.
 """
 import json
 import os
 import socket
 import sys
 import urllib.request
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 API_URL = os.environ.get("API_URL", "http://api:8000").rstrip("/")
 DB_HOST = os.environ.get("DB_HOST", "db")
 DB_PORT = int(os.environ.get("DB_PORT", "5432"))
 CACHE_HOST = os.environ.get("CACHE_HOST", "cache")
 CACHE_PORT = int(os.environ.get("CACHE_PORT", "6379"))
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+REDIS_URL = os.environ.get("REDIS_URL", "")
 
 
 def get_json(path):
@@ -46,6 +52,61 @@ def check_cache_ping():
     if b"PONG" not in reply:
         raise AssertionError("cache ping reply was " + repr(reply))
     print("cache RESP ping answered PONG")
+
+
+def check_live_postgres():
+    """Create a probe table in live PostgreSQL, write and read back."""
+    import pg8000.dbapi
+
+    parsed = urlparse(DATABASE_URL)
+    conn = pg8000.dbapi.connect(
+        user=parsed.username,
+        password=parsed.password,
+        host=parsed.hostname or DB_HOST,
+        port=parsed.port or DB_PORT,
+        database=(parsed.path or "/marina").lstrip("/"),
+    )
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS live_probe_events ("
+            "id SERIAL PRIMARY KEY, note TEXT NOT NULL, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        )
+        cursor.execute(
+            "INSERT INTO live_probe_events (note) VALUES (%s)",
+            ("live check " + datetime.now(timezone.utc).isoformat(),),
+        )
+        cursor.execute("SELECT COUNT(*) FROM live_probe_events")
+        count = int(cursor.fetchone()[0])
+        cursor.execute("SELECT COUNT(*) FROM slips")
+        slips = int(cursor.fetchone()[0])
+        conn.commit()
+    finally:
+        conn.close()
+    assert count >= 1, count
+    assert slips == 24, slips
+    print(
+        "live postgres write ok, probe rows="
+        + str(count)
+        + " slips="
+        + str(slips)
+    )
+
+
+def check_live_redis():
+    """Write and read back a probe key in the live Redis cache."""
+    import redis
+
+    client = redis.from_url(REDIS_URL, socket_connect_timeout=5)
+    stamp = datetime.now(timezone.utc).isoformat()
+    client.set("marina:live-probe", stamp)
+    value = client.get("marina:live-probe")
+    if isinstance(value, bytes):
+        value = value.decode("utf-8")
+    assert value == stamp, value
+    runs = int(client.incr("marina:live-probe-count"))
+    print("live redis write ok, probe key read back, runs=" + str(runs))
 
 
 def main():
@@ -83,6 +144,8 @@ def main():
 
     check_tcp(DB_HOST, DB_PORT, "db")
     check_cache_ping()
+    check_live_postgres()
+    check_live_redis()
     print("LIVE CHECK PASS")
     return 0
 

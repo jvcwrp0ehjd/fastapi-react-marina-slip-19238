@@ -1,17 +1,17 @@
 command: /tmp/venvlock/bin/python -B verifier/package_stats.py
-date_utc: 2026-12-30T20:08:53Z
+date_utc: 2026-12-31T04:21:14Z
 python: Python 3.12.3
 node: v24.22.1
 docker: unavailable in this sandbox, container stack provided but not executed here
 database_mode: sqlite offline deterministic, seed=519238
 ---
 {
-  "duplicate_line_rate": 0.1745,
+  "duplicate_line_rate": 0.1743,
   "frontend_orphans": [],
   "orphan_modules": 0,
-  "patch_similarity": 0.2695,
+  "patch_similarity": 0.2689,
   "python_orphans": [],
-  "src_bytes": 81528,
+  "src_bytes": 82818,
   "src_files": 39
 }
 package stats ok: True

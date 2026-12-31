@@ -1,5 +1,21 @@
 """Row to JSON view conversion for catalog and owner records."""
+from datetime import timezone
+
 from .money import format_cents
+
+
+def _iso_text(value):
+    """Render a stored timestamp as naive UTC ISO text.
+
+    PostgreSQL returns timestamptz columns as aware datetimes while
+    SQLite returns the stored text; both must reach the API in the
+    same shape the client sent.
+    """
+    if hasattr(value, "isoformat"):
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value.isoformat()
+    return value
 
 
 def slip_view(row, amenities=None):
@@ -46,8 +62,8 @@ def reservation_view(row):
         "vessel_beam_m": float(row["vessel_beam_m"]),
         "vessel_draft_m": float(row["vessel_draft_m"]),
         "power_amps": int(row["power_amps"]),
-        "arrive_at": row["arrive_at"],
-        "depart_at": row["depart_at"],
+        "arrive_at": _iso_text(row["arrive_at"]),
+        "depart_at": _iso_text(row["depart_at"]),
         "nights": int(row["nights"]),
         "dockage_fee": format_cents(row["dockage_cents"]),
         "shore_power_fee": format_cents(row["power_cents"]),
@@ -67,6 +83,6 @@ def ledger_entry_view(row):
         "amount": format_cents(row["amount_cents"]),
         "amount_cents": int(row["amount_cents"]),
         "balance_after": format_cents(row["balance_after_cents"]),
-        "created_at": row["created_at"],
+        "created_at": _iso_text(row["created_at"]),
         "memo": row["memo"],
     }

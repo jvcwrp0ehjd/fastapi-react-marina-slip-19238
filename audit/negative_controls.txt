@@ -1,5 +1,5 @@
 command: PYTHON=/tmp/venvlock/bin/python /tmp/venvlock/bin/python verifier/negative_controls.py
-date_utc: 2026-12-30T20:08:50Z
+date_utc: 2026-12-31T04:21:10Z
 python: Python 3.12.3
 node: v24.22.1
 docker: unavailable in this sandbox, container stack provided but not executed here
@@ -10,7 +10,7 @@ exit=1
 AssertionError: 201 != 422
 
 ----------------------------------------------------------------------
-Ran 2 tests in 0.021s
+Ran 2 tests in 0.033s
 
 FAILED (failures=2)
 ---
@@ -19,7 +19,7 @@ exit=1
 AssertionError: 201 != 409 : ('2026-07-11T12:00:00', '2026-07-13T12:00:00', {'id': 182, 'slip_id': 1, 'owner_id': 1, 'vessel_name': 'Synthetic Vessel Test', 'vessel_length_m': 10.0, 'vessel_beam_m': 3.5, 'vessel_draft_m': 1.8, 'power_amps': 50, 'arrive_at': '2026-07-11T12:00:00', 'depart_at': '2026-07-13T12:00:00', 'nights': 2, 'dockage_fee': '84.00', 'shore_power_fee': '29.00', 'total': '113.00', 'total_cents': 11300, 'status': 'confirmed', 'balance_after': '774.00'})
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.012s
+Ran 1 test in 0.016s
 
 FAILED (failures=1)
 ---
@@ -28,7 +28,7 @@ exit=1
 + [201, 201, 201, 402, 402, 402, 402, 402, 402, 402] : [201, 201, 201, 201, 201, 201, 201, 201, 201, 201]
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.108s
+Ran 1 test in 0.138s
 
 FAILED (failures=1)
 ---
@@ -37,7 +37,7 @@ exit=1
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.018s
+Ran 1 test in 0.017s
 
 FAILED (failures=1)
 ---

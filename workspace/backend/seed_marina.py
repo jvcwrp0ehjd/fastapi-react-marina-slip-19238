@@ -15,9 +15,20 @@ from workspace.backend.config import load_settings  # noqa: E402
 from workspace.backend.store import init_db  # noqa: E402
 
 
+def seed_database(db_path=None, settings=None):
+    """Create the schema and deterministic fixtures if absent.
+
+    The HTTP entry point calls this on startup so the Compose stack
+    and offline runs seed through exactly the same path as the
+    command line entry below.
+    """
+    if settings is None:
+        settings = load_settings(db_path)
+    return init_db(db_path, settings=settings)
+
+
 def main():
-    settings = load_settings()
-    summary = init_db(settings=settings)
+    summary = seed_database()
     print(json.dumps(summary, sort_keys=True))
     return 0
 
