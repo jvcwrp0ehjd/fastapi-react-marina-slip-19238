@@ -1,5 +1,5 @@
-command: /tmp/venvlock/bin/python -B verifier/compliance_scan.py
-date_utc: 2026-12-31T06:12:09Z
+command: python3 -B verifier/compliance_scan.py
+date_utc: 2026-12-31T06:29:34Z
 python: Python 3.12.3
 node: v24.22.1
 docker: host live proof in audit/live_compose_proof.txt; this audit run is the offline deterministic suite

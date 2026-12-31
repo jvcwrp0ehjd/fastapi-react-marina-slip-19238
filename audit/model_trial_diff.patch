@@ -1,0 +1,735 @@
+diff --git a/workspace/backend/marina_service.py b/workspace/backend/marina_service.py
+index 248e469..8900312 100644
+--- a/workspace/backend/marina_service.py
++++ b/workspace/backend/marina_service.py
+@@ -1,24 +1,133 @@
+-"""Marina service layer.
+-
+-The baseline serves the slip catalog, dock summary, owner reads and
+-health reporting. Reservation endpoints exist in the route table and
+-answer 501 until the reservation feature is implemented.
+-"""
++"""Marina catalog, owner and reservation services."""
+ import copy
++from datetime import datetime, timedelta, timezone
++from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+ 
+ from .cache import CatalogCache
+ from .catalog import build_catalog, build_summary, filter_slips
+ from .config import load_settings
+-from .errors import invalid, not_found, not_implemented
++from .errors import ApiError, conflict, invalid, not_found, not_implemented
+ from .health import deep_health, shallow_health
+ from .observability import RequestMetrics
+ from .pagination import page_payload, parse_page
+ from .repositories import DockRepository, OwnerRepository, SlipRepository
+ from .serialization import owner_view, slip_view
+ from .store import Conn
+-from .validation import float_field, int_field
++from .validation import float_field, int_field, require_mapping, text_field
+ 
+ CATALOG_CACHE_KEY = "marina:catalog:v1"
++DAY = timedelta(days=1)
++POWER_CENTS = {0: 0, 30: 800, 50: 1450}
++DIMENSIONS = ("length_m", "beam_m", "draft_m")
++
++
++def _money(cents):
++    return format(Decimal(int(cents)) / 100, ".2f")
++
++
++def _timestamp(value):
++    try:
++        parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
++        if not isinstance(parsed, datetime):
++            raise ValueError
++        if parsed.tzinfo is None:
++            parsed = parsed.replace(tzinfo=timezone.utc)
++        return parsed.astimezone(timezone.utc)
++    except (TypeError, ValueError, OverflowError):
++        raise invalid("invalid_range", "A valid ISO 8601 timestamp is required")
++
++
++def _iso(value):
++    return value.isoformat().replace("+00:00", "Z")
++
++
++def _range(arrive_at, depart_at):
++    arrive = _timestamp(arrive_at)
++    depart = _timestamp(depart_at)
++    if depart <= arrive:
++        raise invalid("invalid_range", "Departure must be after arrival")
++    return arrive, depart
++
++
++def _dimensions(payload):
++    result = {}
++    for dimension in DIMENSIONS:
++        field = "vessel_" + dimension
++        try:
++            value = Decimal(str(payload.get(field)))
++        except (InvalidOperation, ValueError, TypeError):
++            raise invalid("invalid_dimensions", "Vessel dimensions must be positive numbers")
++        if not value.is_finite() or value <= 0:
++            raise invalid("invalid_dimensions", "Vessel dimensions must be positive numbers")
++        result[dimension] = value
++    return result
++
++
++def _power(payload):
++    try:
++        power = int_field(payload, "power_amps")
++    except (ApiError, OverflowError):
++        raise invalid("invalid_power", "Shore power must be 0, 30 or 50 amps")
++    if power not in POWER_CENTS:
++        raise invalid("invalid_power", "Shore power must be 0, 30 or 50 amps")
++    return power
++
++
++def _check_fit(slip, dimensions, power):
++    for dimension, value in dimensions.items():
++        if value > Decimal(str(slip["max_" + dimension])):
++            raise invalid("vessel_does_not_fit", "Vessel dimensions exceed the slip limits")
++    if power > int(slip["power_amps"]):
++        raise invalid("vessel_does_not_fit", "Requested shore power exceeds the slip supply")
++
++
++def _estimate_fee(length, power, arrive, depart):
++    whole_days, remainder = divmod(depart - arrive, DAY)
++    nights = max(1, whole_days + int(bool(remainder)))
++    rate_cents = 0
++    for index in range(nights):
++        month = (arrive + index * DAY).month
++        if month in (6, 7, 8):
++            rate_cents += 420
++        elif month in (4, 5, 9, 10):
++            rate_cents += 310
++        else:
++            rate_cents += 220
++    dockage = int((length * rate_cents).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
++    shore_power = POWER_CENTS[power] * nights
++    return nights, dockage, shore_power, dockage + shore_power
++
++
++def _reservation_view(row):
++    return {
++        "id": int(row["id"]),
++        "slip_id": int(row["slip_id"]),
++        "owner_id": int(row["owner_id"]),
++        "vessel_name": row["vessel_name"],
++        "vessel_length_m": float(row["vessel_length_m"]),
++        "vessel_beam_m": float(row["vessel_beam_m"]),
++        "vessel_draft_m": float(row["vessel_draft_m"]),
++        "power_amps": int(row["power_amps"]),
++        "arrive_at": row["arrive_at"],
++        "depart_at": row["depart_at"],
++        "nights": int(row["nights"]),
++        "dockage_fee": _money(row["dockage_fee_cents"]),
++        "shore_power_fee": _money(row["shore_power_fee_cents"]),
++        "total": _money(row["total_cents"]),
++        "total_cents": int(row["total_cents"]),
++        "status": row["status"],
++    }
++
++
++def _conflicts(conn, slip_id, arrive, depart):
++    rows = conn.execute(
++        "SELECT * FROM reservations WHERE slip_id = ? AND status = ? ORDER BY arrive_at, id",
++        (slip_id, "confirmed"),
++    ).fetchall()
++    return [
++        row for row in rows
++        if _timestamp(row["arrive_at"]) < depart and _timestamp(row["depart_at"]) > arrive
++    ]
+ 
+ 
+ class MarinaService:
+@@ -133,13 +242,94 @@ class MarinaService:
+         return self._read(work)
+ 
+     def availability(self, slip_id, arrive_at, depart_at):
+-        raise not_implemented("slip availability")
++        arrive, depart = _range(arrive_at, depart_at)
++
++        def work(conn):
++            if SlipRepository(conn).get(slip_id) is None:
++                raise not_found("slip_not_found", "slip not found")
++            conflicts = _conflicts(conn, slip_id, arrive, depart)
++            return {
++                "slip_id": slip_id,
++                "arrive_at": _iso(arrive),
++                "depart_at": _iso(depart),
++                "available": not conflicts,
++                "conflicts": [_reservation_view(row) for row in conflicts],
++            }
++
++        return self._read(work)
+ 
+     def create_reservation(self, payload):
+-        raise not_implemented("reservation booking")
++        payload = require_mapping(payload)
++        owner_id = int_field(payload, "owner_id")
++        slip_id = int_field(payload, "slip_id")
++        dimensions = _dimensions(payload)
++        power = _power(payload)
++        arrive, depart = _range(payload.get("arrive_at"), payload.get("depart_at"))
++        vessel_name = text_field(payload, "vessel_name", required=True)
++        now = _timestamp(payload["now"]) if payload.get("now") is not None else datetime.now(timezone.utc)
++        conn = self._conn()
++        try:
++            conn.execute("BEGIN IMMEDIATE")
++            slip = SlipRepository(conn).get(slip_id)
++            if slip is None:
++                raise not_found("slip_not_found", "slip not found")
++            owner = OwnerRepository(conn).get(owner_id)
++            if owner is None:
++                raise not_found("owner_not_found", "owner not found")
++            _check_fit(slip, dimensions, power)
++            nights, dockage, shore_power, total = _estimate_fee(
++                dimensions["length_m"], power, arrive, depart
++            )
++            if _conflicts(conn, slip_id, arrive, depart):
++                raise conflict("slip_overlap", "The slip is already reserved for this range")
++            balance = int(owner["balance_cents"])
++            if balance < total:
++                raise ApiError(402, "insufficient_credit", "Insufficient harbor credits")
++            balance_after = balance - total
++            cursor = conn.execute(
++                "INSERT INTO reservations (slip_id, owner_id, vessel_name, "
++                "vessel_length_m, vessel_beam_m, vessel_draft_m, power_amps, "
++                "arrive_at, depart_at, nights, dockage_fee_cents, shore_power_fee_cents, "
++                "total_cents, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++                (slip_id, owner_id, vessel_name, float(dimensions["length_m"]),
++                 float(dimensions["beam_m"]), float(dimensions["draft_m"]), power,
++                 _iso(arrive), _iso(depart), nights, dockage, shore_power, total,
++                 "confirmed", _iso(now)),
++            )
++            reservation_id = cursor.lastrowid
++            conn.execute(
++                "UPDATE owners SET balance_cents = ? WHERE id = ?",
++                (balance_after, owner_id),
++            )
++            conn.execute(
++                "INSERT INTO ledger (owner_id, reservation_id, kind, amount_cents, "
++                "balance_after_cents, created_at, memo) VALUES (?, ?, ?, ?, ?, ?, ?)",
++                (owner_id, reservation_id, "booking_debit", -total, balance_after,
++                 _iso(now), "Slip reservation"),
++            )
++            row = conn.execute(
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
++            result = _reservation_view(row)
++            result["balance_after"] = _money(balance_after)
++            conn.commit()
++            return result
++        except Exception:
++            conn.rollback()
++            raise
++        finally:
++            conn.close()
+ 
+     def get_reservation(self, reservation_id):
+-        raise not_implemented("reservation lookup")
++        def work(conn):
++            row = conn.execute(
++                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
++            ).fetchone()
++            if row is None:
++                raise not_found("reservation_not_found", "reservation not found")
++            return _reservation_view(row)
++
++        return self._read(work)
+ 
+     def cancel_reservation(self, reservation_id, payload):
+         raise not_implemented("reservation cancellation")
+diff --git a/workspace/frontend/src/App.tsx b/workspace/frontend/src/App.tsx
+index 8c531c4..7f2b20f 100644
+--- a/workspace/frontend/src/App.tsx
++++ b/workspace/frontend/src/App.tsx
+@@ -1,10 +1,19 @@
+ import { useEffect, useMemo, useState } from "react";
++import type { FormEvent } from "react";
+ import {
+   errorMessage,
+   fetchCatalogSummary,
+   fetchHealth,
+   fetchSlips,
+ } from "./api";
++import {
++  estimateFee,
++  formatMoney,
++  formatSignedMoney,
++  lateCancelFeeCents,
++  statementTotalCents,
++  vesselFits,
++} from "./bookingLogic.js";
+ import AlertBanner from "./components/AlertBanner";
+ import CatalogSummary from "./components/CatalogSummary";
+ import DockFilter from "./components/DockFilter";
+@@ -12,11 +21,34 @@ import HealthBadge from "./components/HealthBadge";
+ import OwnerPanel from "./components/OwnerPanel";
+ import SlipGrid from "./components/SlipGrid";
+ import type {
++  ApiErrorBody,
+   CatalogSummary as Summary,
+   Health,
++  Reservation,
+   Slip,
++  Statement,
+ } from "./types";
+ 
++const apiBase = ((import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_API_BASE ?? "/api").replace(/\/$/, "");
++
++async function request<T>(path: string, body?: object): Promise<T> {
++  const response = await fetch(apiBase + path, body === undefined ? {} : {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify(body),
++  });
++  const data = await response.json();
++  if (!response.ok) {
++    const failure = data as ApiErrorBody;
++    throw new Error(failure.detail || failure.code || `Request failed (${response.status})`);
++  }
++  return data as T;
++}
++
++function utcDateTime(value: string) {
++  return new Date(value + "Z").toISOString();
++}
++
+ export default function App() {
+   const [slips, setSlips] = useState<Slip[]>([]);
+   const [summary, setSummary] = useState<Summary | null>(null);
+@@ -26,6 +58,22 @@ export default function App() {
+   const [minPower, setMinPower] = useState(0);
+   const [error, setError] = useState("");
+   const [loading, setLoading] = useState(true);
++  const [ownerId, setOwnerId] = useState("1");
++  const [vesselName, setVesselName] = useState("");
++  const [lengthM, setLengthM] = useState("10");
++  const [beamM, setBeamM] = useState("3");
++  const [draftM, setDraftM] = useState("1.5");
++  const [powerAmps, setPowerAmps] = useState(30);
++  const [arriveAt, setArriveAt] = useState("");
++  const [departAt, setDepartAt] = useState("");
++  const [reservation, setReservation] = useState<Reservation | null>(null);
++  const [cancelId, setCancelId] = useState("");
++  const [statementOwner, setStatementOwner] = useState("1");
++  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
++  const [statement, setStatement] = useState<Statement | null>(null);
++  const [pending, setPending] = useState("");
++  const [actionError, setActionError] = useState("");
++  const [ownerRevision, setOwnerRevision] = useState(0);
+ 
+   useEffect(() => {
+     let cancelled = false;
+@@ -36,27 +84,19 @@ export default function App() {
+           fetchCatalogSummary(),
+           fetchHealth(),
+         ]);
+-        if (cancelled) {
+-          return;
+-        }
++        if (cancelled) return;
+         setSlips(slipList);
+         setSummary(catalogSummary);
+         setHealth(healthBody);
+         setSelectedSlip(slipList[0] ?? null);
+       } catch (caught) {
+-        if (!cancelled) {
+-          setError(errorMessage(caught));
+-        }
++        if (!cancelled) setError(errorMessage(caught));
+       } finally {
+-        if (!cancelled) {
+-          setLoading(false);
+-        }
++        if (!cancelled) setLoading(false);
+       }
+     }
+     load();
+-    return () => {
+-      cancelled = true;
+-    };
++    return () => { cancelled = true; };
+   }, []);
+ 
+   const docks = useMemo(
+@@ -65,25 +105,104 @@ export default function App() {
+   );
+ 
+   const visibleSlips = useMemo(
+-    () =>
+-      slips.filter((slip) => {
+-        if (selectedDock && slip.dock !== selectedDock) {
+-          return false;
+-        }
+-        return slip.power_amps >= minPower;
+-      }),
++    () => slips.filter((slip) =>
++      (!selectedDock || slip.dock === selectedDock) && slip.power_amps >= minPower,
++    ),
+     [slips, selectedDock, minPower],
+   );
+ 
++  const vessel = useMemo(() => ({
++    lengthM: Number(lengthM),
++    beamM: Number(beamM),
++    draftM: Number(draftM),
++    powerAmps,
++  }), [lengthM, beamM, draftM, powerAmps]);
++
++  const fitBySlipId = useMemo(() => {
++    const fits: Record<number, boolean> = {};
++    for (const slip of slips) fits[slip.id] = vesselFits(slip, vessel);
++    return fits;
++  }, [slips, vessel]);
++
++  const estimate = useMemo(() => {
++    if (!arriveAt || !departAt || Number(lengthM) <= 0) return null;
++    try {
++      return estimateFee({ lengthM, powerAmps, arriveAt, departAt });
++    } catch {
++      return null;
++    }
++  }, [lengthM, powerAmps, arriveAt, departAt]);
++
++  async function perform(action: string, operation: () => Promise<void>) {
++    if (pending) return;
++    setPending(action);
++    setActionError("");
++    try {
++      await operation();
++    } catch (caught) {
++      setActionError(errorMessage(caught));
++    } finally {
++      setPending("");
++    }
++  }
++
++  function recordReservation(result: Reservation) {
++    setReservation(result);
++    setCancelId(String(result.id));
++    setStatementOwner(String(result.owner_id));
++    setStatement(null);
++    setOwnerRevision((revision) => revision + 1);
++  }
++
++  function book(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void perform("booking", async () => {
++      if (!selectedSlip) throw new Error("Select a slip first.");
++      if (!vesselName.trim()) throw new Error("Enter a vessel name.");
++      if (!fitBySlipId[selectedSlip.id]) {
++        throw new Error("The vessel dimensions or shore power exceed this slip's limits.");
++      }
++      if (!estimate) throw new Error("Departure must be after arrival.");
++      const result = await request<Reservation>("/reservations", {
++        owner_id: Number(ownerId),
++        slip_id: selectedSlip.id,
++        vessel_name: vesselName.trim(),
++        vessel_length_m: vessel.lengthM,
++        vessel_beam_m: vessel.beamM,
++        vessel_draft_m: vessel.draftM,
++        power_amps: powerAmps,
++        arrive_at: utcDateTime(arriveAt),
++        depart_at: utcDateTime(departAt),
++      });
++      recordReservation(result);
++    });
++  }
++
++  function cancel(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void perform("cancelling", async () => {
++      const result = await request<Reservation>(`/reservations/${Number(cancelId)}/cancel`, {});
++      recordReservation(result);
++    });
++  }
++
++  function loadStatement(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void perform("statement", async () => {
++      setStatement(null);
++      const result = await request<Statement>(
++        `/owners/${Number(statementOwner)}/statement?month=${encodeURIComponent(month)}`,
++      );
++      setStatement(result);
++    });
++  }
++
+   return (
+     <main>
+       <header className="page-header">
+         <div>
+           <h1>Community Marina</h1>
+-          <p>
+-            Wet slip and shore power catalog. Online booking is not available
+-            yet.
+-          </p>
++          <p>Find a wet slip, reserve shore power and manage harbor credits.</p>
+         </div>
+         <HealthBadge health={health} loading={loading} />
+       </header>
+@@ -103,18 +222,130 @@ export default function App() {
+         ) : (
+           <SlipGrid
+             slips={visibleSlips}
+-            selectedSlipId={selectedSlip ? selectedSlip.id : null}
+-            fitBySlipId={null}
++            selectedSlipId={selectedSlip?.id ?? null}
++            fitBySlipId={fitBySlipId}
+             onSelect={setSelectedSlip}
+           />
+         )}
+         {selectedSlip && (
+           <p className="selected-note">
+-            Selected slip {selectedSlip.code} on dock {selectedSlip.dock}.
++            Selected slip {selectedSlip.code} on dock {selectedSlip.dock}.{" "}
++            {fitBySlipId[selectedSlip.id] ? "Fits your vessel." : "Does not fit your vessel or power request."}
+           </p>
+         )}
+       </section>
+-      <OwnerPanel />
++
++      <section className="panel" aria-label="Book a reservation">
++        <h2>Book a slip</h2>
++        <form onSubmit={book}>
++          <label>Owner ID <input type="number" min="1" step="1" required value={ownerId} onChange={(event) => setOwnerId(event.target.value)} /></label>
++          <label>Vessel name <input required value={vesselName} onChange={(event) => setVesselName(event.target.value)} /></label>
++          <label>Length (m) <input type="number" min="0" step="any" required value={lengthM} onChange={(event) => setLengthM(event.target.value)} /></label>
++          <label>Beam (m) <input type="number" min="0" step="any" required value={beamM} onChange={(event) => setBeamM(event.target.value)} /></label>
++          <label>Draft (m) <input type="number" min="0" step="any" required value={draftM} onChange={(event) => setDraftM(event.target.value)} /></label>
++          <label>Shore power
++            <select value={powerAmps} onChange={(event) => setPowerAmps(Number(event.target.value))}>
++              <option value={0}>None</option>
++              <option value={30}>30A</option>
++              <option value={50}>50A</option>
++            </select>
++          </label>
++          <label>Arrival (UTC) <input type="datetime-local" required value={arriveAt} onChange={(event) => setArriveAt(event.target.value)} /></label>
++          <label>Departure (UTC) <input type="datetime-local" required value={departAt} onChange={(event) => setDepartAt(event.target.value)} /></label>
++          <div aria-live="polite">
++            {estimate ? (
++              <p>Estimated stay of {estimate.nights} night(s). Dockage {formatMoney(estimate.dockageCents)}, shore power {formatMoney(estimate.powerCents)}. <strong>Total {formatMoney(estimate.totalCents)} credits.</strong></p>
++            ) : arriveAt && departAt ? (
++              <p>Enter a positive vessel length and a departure after arrival.</p>
++            ) : (
++              <p>Enter stay dates for a seasonal fee estimate.</p>
++            )}
++          </div>
++          <button type="submit" disabled={Boolean(pending) || !selectedSlip}>
++            {pending === "booking" ? "Booking…" : "Book reservation"}
++          </button>
++        </form>
++      </section>
++
++      <AlertBanner kind="error" message={actionError} />
++      {reservation && (
++        <section className="panel" aria-label="Reservation result" aria-live="polite">
++          <h2>Reservation #{reservation.id} — {reservation.status}</h2>
++          <p>{reservation.vessel_name}, slip {reservation.slip_id}, owner {reservation.owner_id}.</p>
++          <p>{reservation.arrive_at} to {reservation.depart_at} ({reservation.nights} nights).</p>
++          <p>Dockage {reservation.dockage_fee}, shore power {reservation.shore_power_fee}, total {reservation.total}.</p>
++          {reservation.status === "cancelled" && (
++            <p>{reservation.late_cancel ? "Late cancellation" : "Early cancellation"}. Fee {reservation.late_cancel_fee}. Refund {reservation.refund}.</p>
++          )}
++          <p>Balance after transaction {reservation.balance_after} credits.</p>
++        </section>
++      )}
++
++      <section className="panel" aria-label="Cancel a reservation">
++        <h2>Cancel a reservation</h2>
++        <p>Cancellations within 24 hours of arrival or later incur a 25% fee.</p>
++        <form onSubmit={cancel}>
++          <label>Reservation ID <input type="number" min="1" step="1" required value={cancelId} onChange={(event) => setCancelId(event.target.value)} /></label>
++          {reservation?.status === "confirmed" && reservation.id === Number(cancelId) && (
++            <p>Estimated cancellation fee {formatMoney(lateCancelFeeCents(reservation.total_cents, reservation.arrive_at, new Date().toISOString()))} credits.</p>
++          )}
++          <button type="submit" disabled={Boolean(pending)}>
++            {pending === "cancelling" ? "Cancelling…" : "Cancel reservation"}
++          </button>
++        </form>
++      </section>
++
++      <OwnerPanel key={ownerRevision} />
++      <section className="panel" aria-label="Monthly statement">
++        <h2>Monthly statement</h2>
++        <form onSubmit={loadStatement}>
++          <label>Statement owner ID <input type="number" min="1" step="1" required value={statementOwner} onChange={(event) => setStatementOwner(event.target.value)} /></label>
++          <label>Month <input type="month" required value={month} onChange={(event) => setMonth(event.target.value)} /></label>
++          <button type="submit" disabled={Boolean(pending)}>
++            {pending === "statement" ? "Loading…" : "Load statement"}
++          </button>
++        </form>
++        {statement && (
++          <div aria-live="polite">
++            <h3>Owner {statement.owner_id} · {statement.month}</h3>
++            {statement.entries.length === 0 ? (
++              <p>No transactions for this month.</p>
++            ) : (
++              <table>
++                <thead>
++                  <tr><th>Date</th><th>Reservation</th><th>Kind</th><th>Amount</th><th>Balance after</th><th>Memo</th></tr>
++                </thead>
++                <tbody>
++                  {statement.entries.map((entry) => (
++                    <tr key={entry.id}>
++                      <td>{entry.created_at}</td>
++                      <td>{entry.reservation_id ?? "—"}</td>
++                      <td>{entry.kind}</td>
++                      <td>{formatSignedMoney(entry.amount_cents)}</td>
++                      <td>{entry.balance_after}</td>
++                      <td>{entry.memo}</td>
++                    </tr>
++                  ))}
++                </tbody>
++              </table>
++            )}
++            <h4>Totals by kind</h4>
++            <ul>
++              {Object.entries(statement.totals_by_kind_cents).map(([kind, amount]) => (
++                <li key={kind}>{kind} {formatSignedMoney(amount)}</li>
++              ))}
++            </ul>
++            <p>Month total {formatSignedMoney(statement.month_total_cents)} credits.</p>
++            <p>Current balance {statement.balance} credits.</p>
++            <p>All-time ledger total {formatMoney(statement.all_time_ledger_sum_cents)} credits.</p>
++            {statement.ledger_matches_balance && statement.all_time_ledger_sum_cents === statement.balance_cents && statementTotalCents(statement.entries) === statement.month_total_cents ? (
++              <p>Ledger and statement totals reconcile.</p>
++            ) : (
++              <p role="alert">The statement or ledger does not reconcile.</p>
++            )}
++          </div>
++        )}
++      </section>
+     </main>
+   );
+ }
+diff --git a/workspace/frontend/src/bookingLogic.js b/workspace/frontend/src/bookingLogic.js
+index 33f316e..ea0743d 100644
+--- a/workspace/frontend/src/bookingLogic.js
++++ b/workspace/frontend/src/bookingLogic.js
+@@ -1,16 +1,87 @@
+-// Pure helpers shared by the React UI and the offline Node UI tests.
+-// Money formatting is available in the baseline catalog. The booking
+-// workflow adds its own estimate and fit helpers to this module.
++const DAY_MS = 86400000;
++
++function timestamp(value) {
++  if (value instanceof Date) return value.getTime();
++  if (typeof value === 'number') return value;
++  const text = String(value).trim();
++  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(text) ? text + 'Z' : text);
++}
++
++function decimalFraction(value) {
++  const match = String(value).trim().match(/^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/);
++  if (!match || (!match[1] && !match[2]) || !Number.isFinite(Number(value)) || Number(value) <= 0) {
++    throw new RangeError('Vessel length must be positive.');
++  }
++  const fraction = match[2] || '';
++  const digits = BigInt((match[1] || '0') + fraction);
++  const scale = fraction.length - Number(match[3] || 0);
++  return scale >= 0
++    ? [digits, 10n ** BigInt(scale)]
++    : [digits * 10n ** BigInt(-scale), 1n];
++}
++
++function roundHalfUp(numerator, denominator) {
++  return Number((2n * numerator + denominator) / (2n * denominator));
++}
++
++export function estimateFee({ lengthM, powerAmps, arriveAt, departAt }) {
++  const start = timestamp(arriveAt);
++  const end = timestamp(departAt);
++  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
++    throw new RangeError('Departure must be after arrival.');
++  }
++  const power = Number(powerAmps);
++  if (![0, 30, 50].includes(power)) {
++    throw new RangeError('Shore power must be 0, 30 or 50 amps.');
++  }
++  const [length, denominator] = decimalFraction(lengthM);
++  const nights = Math.max(1, Math.ceil((end - start) / DAY_MS));
++  let rateCents = 0;
++  for (let night = 0; night < nights; night += 1) {
++    const month = new Date(start + night * DAY_MS).getUTCMonth() + 1;
++    rateCents += month >= 6 && month <= 8
++      ? 420
++      : [4, 5, 9, 10].includes(month) ? 310 : 220;
++  }
++  const dockageCents = roundHalfUp(length * BigInt(rateCents), denominator);
++  const powerCents = nights * (power === 50 ? 1450 : power === 30 ? 800 : 0);
++  return { nights, dockageCents, powerCents, totalCents: dockageCents + powerCents };
++}
++
++export function vesselFits(slip, vessel) {
++  if (!slip || !vessel) return false;
++  const length = Number(vessel.lengthM);
++  const beam = Number(vessel.beamM);
++  const draft = Number(vessel.draftM);
++  const power = Number(vessel.powerAmps);
++  return [length, beam, draft].every(value => Number.isFinite(value) && value > 0)
++    && [0, 30, 50].includes(power)
++    && length <= Number(slip.max_length_m)
++    && beam <= Number(slip.max_beam_m)
++    && draft <= Number(slip.max_draft_m)
++    && power <= Number(slip.power_amps);
++}
++
++export function lateCancelFeeCents(totalCents, arriveAt, now) {
++  const arrival = timestamp(arriveAt);
++  const cancellation = timestamp(now);
++  if (!Number.isFinite(arrival) || !Number.isFinite(cancellation)) {
++    throw new RangeError('Invalid cancellation or arrival time.');
++  }
++  if (arrival - cancellation > DAY_MS) return 0;
++  return roundHalfUp(BigInt(totalCents), 4n);
++}
++
++export function statementTotalCents(entries) {
++  return entries.reduce((total, entry) => total + Number(entry.amount_cents), 0);
++}
+ 
+ export function formatMoney(cents) {
+-  const sign = cents < 0 ? "-" : "";
+-  const abs = Math.abs(Math.round(cents));
+-  return sign + Math.floor(abs / 100) + "." + String(abs % 100).padStart(2, "0");
++  const amount = BigInt(cents);
++  const absolute = amount < 0n ? -amount : amount;
++  return (amount < 0n ? '-' : '') + String(absolute / 100n) + '.' + String(absolute % 100n).padStart(2, '0');
+ }
+ 
+ export function formatSignedMoney(cents) {
+-  if (cents > 0) {
+-    return "+" + formatMoney(cents);
+-  }
+-  return formatMoney(cents);
++  return (Number(cents) > 0 ? '+' : '') + formatMoney(cents);
+ }
+diff --git a/workspace/frontend/src/types.ts b/workspace/frontend/src/types.ts
+index 1244b32..53ab4a9 100644
+--- a/workspace/frontend/src/types.ts
++++ b/workspace/frontend/src/types.ts
+@@ -80,6 +80,7 @@ export type Statement = {
+   month_total_cents: number;
+   balance: string;
+   balance_cents: number;
++  all_time_ledger_sum_cents: number;
+   ledger_matches_balance: boolean;
+ };
+ 
+diff --git a/workspace/frontend/vite.config.ts b/workspace/frontend/vite.config.ts
+index 191995a..420d6dd 100644
+--- a/workspace/frontend/vite.config.ts
++++ b/workspace/frontend/vite.config.ts
+@@ -9,6 +9,7 @@ export default defineConfig({
+       "/owners": "http://localhost:8000",
+       "/reservations": "http://localhost:8000",
+       "/health": "http://localhost:8000",
++      "/catalog": "http://localhost:8000",
+     },
+   },
+ });

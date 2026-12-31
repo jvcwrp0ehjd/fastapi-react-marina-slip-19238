@@ -10,26 +10,21 @@
 - runner: live_docker_compose
 - verify_rc: 1
 - tail:
-9238:verify Built 
- Container v3live19238nop-cache-1 Waiting 
- Container v3live19238nop-api-1 Waiting 
+ive19238nop-db-1 Running 
+ Container v3live19238nop-cache-1 Running 
  Container v3live19238nop-db-1 Waiting 
- Container v3live19238nop-api-1 Healthy 
+ Container v3live19238nop-cache-1 Waiting 
  Container v3live19238nop-cache-1 Healthy 
  Container v3live19238nop-db-1 Healthy 
- Container v3live19238nop-verify-run-63af39dc64b4 Creating 
- Container v3live19238nop-verify-run-63af39dc64b4 Created
+ Container v3live19238nop-api-1 Waiting 
+ Container v3live19238nop-db-1 Waiting 
+ Container v3live19238nop-cache-1 Waiting 
+ Container v3live19238nop-db-1 Healthy 
+ Container v3live19238nop-api-1 Healthy 
+ Container v3live19238nop-cache-1 Healthy 
+ Container v3live19238nop-verify-run-6e487391abf5 Creating 
+ Container v3live19238nop-verify-run-6e487391abf5 Created
 --- STDOUT ---
-0510b7433df38aaf55823f6576e8801848adc1 0.0s done
-#23 exporting config sha256:61284a8c1fba1076185251cc541accbfb90e0196d94511c9ed27d581d0ba9459 0.0s done
-#23 exporting attestation manifest sha256:2c274ad9db54e4a3a61d82cfb7198c389d447856ffd3952065f7328bec7c3121 0.0s done
-#23 exporting manifest list sha256:6a94b7380caee29677be08267cb20a35d5c5250064d28c5b67c4326913ba4b81 0.0s done
-#23 naming to docker.io/library/fastapi-react-marina-slip-19238:verify done
-#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify done
-#23 DONE 0.1s
-
-#24 resolving provenance for metadata file
-#24 DONE 0.0s
 api health ok, slips=24
 api deep health ok, database=postgresql cache=redis owners=48
 catalog ok, first slip A01
@@ -47,36 +42,26 @@ LIVE CHECK FAIL: HTTPError: HTTP Error 501: Not Implemented
 - verify_rc: 0
 - live_pg_proof:
 7
-560
+631
 - live_redis_proof:
-2
-total_commands_processed:22
-keyspace_hits:1
-keyspace_misses:1
+4
+total_commands_processed:75
+keyspace_hits:2
+keyspace_misses:3
 - tail:
-althy 
- Container v3live19238oracle-verify-run-ffc86a5649aa Creating 
- Container v3live19238oracle-verify-run-ffc86a5649aa Created 
-........{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "73efcb807db44214", "status": 201}
-.s..............
+le-cache-1 Waiting 
+ Container v3live19238oracle-api-1 Healthy 
+ Container v3live19238oracle-cache-1 Healthy 
+ Container v3live19238oracle-db-1 Healthy 
+ Container v3live19238oracle-verify-run-8786017f067d Creating 
+ Container v3live19238oracle-verify-run-8786017f067d Created 
+.........
 ----------------------------------------------------------------------
-Ran 24 tests in 1.449s
+Ran 9 tests in 4.223s
 
-OK (skipped=1)
+OK
 --- STDOUT ---
-verify done
-#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify done
-#23 DONE 0.1s
-
-#24 resolving provenance for metadata file
-#24 DONE 0.0s
-api health ok, slips=24
-api deep health ok, database=postgresql cache=redis owners=48
-catalog ok, first slip A01
-catalog summary ok, docks=4
-owner 1 balance ok
-frontend index served
-db tcp reachable at db:5432
+ tcp reachable at db:5432
 cache RESP ping answered PONG
 live postgres write ok, probe rows=1 slips=24
 live redis write ok, probe key read back, runs=1
@@ -85,6 +70,13 @@ live booking ok, reservation=181 total=73.00
 live overlap rejected with 409
 live early cancel ok, refund=73.00
 live statement ok, ledger matches balance for 2028-01
+live vessel fit rejected with 422 vessel_does_not_fit
+live cross season pricing ok, dockage=73.00 total=89.00
+live gist exclusion ok, direct overlap rejected
+live adjacent half open stays ok
+live insufficient credit rejected with 402
+live concurrent bookings ok, five debits, balance=42.00
+live late cancel fee ok, repeat cancel rejected with 409
 LIVE CHECK PASS
 ok - peak estimate matches server pricing
 ok - cross season estimate matches server pricing
@@ -98,29 +90,19 @@ UI logic tests passed: 6
 - runner: live_docker_compose
 - verify_rc: 0
 - tail:
-b-1 Healthy 
- Container v3live19238alt-verify-run-932e915960e2 Creating 
- Container v3live19238alt-verify-run-932e915960e2 Created 
-........{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "9e70d30f143b4aac", "status": 201}
-.s..............
+iner v3live19238alt-api-1 Waiting 
+ Container v3live19238alt-cache-1 Healthy 
+ Container v3live19238alt-db-1 Healthy 
+ Container v3live19238alt-api-1 Healthy 
+ Container v3live19238alt-verify-run-468654742e8a Creating 
+ Container v3live19238alt-verify-run-468654742e8a Created 
+.........
 ----------------------------------------------------------------------
-Ran 24 tests in 1.442s
+Ran 9 tests in 6.875s
 
-OK (skipped=1)
+OK
 --- STDOUT ---
-y done
-#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify 0.0s done
-#23 DONE 0.2s
-
-#24 resolving provenance for metadata file
-#24 DONE 0.0s
-api health ok, slips=24
-api deep health ok, database=postgresql cache=redis owners=48
-catalog ok, first slip A01
-catalog summary ok, docks=4
-owner 1 balance ok
-frontend index served
-db tcp reachable at db:5432
+ tcp reachable at db:5432
 cache RESP ping answered PONG
 live postgres write ok, probe rows=1 slips=24
 live redis write ok, probe key read back, runs=1
@@ -129,6 +111,13 @@ live booking ok, reservation=181 total=73.00
 live overlap rejected with 409
 live early cancel ok, refund=73.00
 live statement ok, ledger matches balance for 2028-01
+live vessel fit rejected with 422 vessel_does_not_fit
+live cross season pricing ok, dockage=73.00 total=89.00
+live gist exclusion ok, direct overlap rejected
+live adjacent half open stays ok
+live insufficient credit rejected with 402
+live concurrent bookings ok, five debits, balance=42.00
+live late cancel fee ok, repeat cancel rejected with 409
 LIVE CHECK PASS
 ok - peak estimate matches server pricing
 ok - cross season estimate matches server pricing
