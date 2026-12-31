@@ -6,16 +6,25 @@ against the api, it performs real infrastructure read and write work
 with the same pinned drivers the api uses: it creates a probe table
 in the live PostgreSQL database, inserts a row and reads the count
 back through pg8000, and it writes and reads a probe key in the live
-Redis cache through redis-py. The deep health endpoint additionally
-proves the api itself reached PostgreSQL and Redis, because it
-reports the engine and cache backend that answered.
+Redis cache through redis-py. It then exercises the booking contract
+end to end against the live api: availability, reservation creation,
+overlap rejection, early cancellation with a full refund, and a
+statement whose ledger reconciles with the owner balance. That last
+part is what separates a finished implementation from the starting
+baseline, whose booking endpoints answer 501, so this check must
+fail on the baseline and pass only once booking really works. The
+deep health endpoint additionally proves the api itself reached
+PostgreSQL and Redis, because it reports the engine and cache
+backend that answered.
 """
 import json
 import os
 import socket
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 API_URL = os.environ.get("API_URL", "http://api:8000").rstrip("/")
@@ -33,6 +42,25 @@ def get_json(path):
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def post_json(path, payload):
+    request = urllib.request.Request(
+        API_URL + path,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(
+                response.read().decode("utf-8")
+            )
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
 def get_text(path):
@@ -107,6 +135,75 @@ def check_live_redis():
     assert value == stamp, value
     runs = int(client.incr("marina:live-probe-count"))
     print("live redis write ok, probe key read back, runs=" + str(runs))
+    return runs
+
+
+def check_booking_flow(runs):
+    """Exercise availability, booking, overlap, cancel, statement.
+
+    The slot moves one week per verify run, keyed by the Redis probe
+    counter, so rerunning against a persistent volume never collides
+    with a stay an earlier run left behind. Cancellation is early,
+    so the refund is full and the owner balance is restored.
+    """
+    arrive = datetime(2028, 1, 3, 12, 0, 0) + timedelta(weeks=runs)
+    depart = arrive + timedelta(days=2)
+    booked_at = arrive - timedelta(days=7)
+    arrive_text = arrive.isoformat()
+    depart_text = depart.isoformat()
+    query = urllib.parse.urlencode(
+        {"arrive_at": arrive_text, "depart_at": depart_text}
+    )
+    status, availability = get_json("/slips/1/availability?" + query)
+    assert status == 200 and availability["available"] is True, availability
+    print("live availability ok for " + arrive_text)
+
+    payload = {
+        "owner_id": 1,
+        "slip_id": 1,
+        "vessel_name": "Live Probe",
+        "vessel_length_m": 10,
+        "vessel_beam_m": 3.5,
+        "vessel_draft_m": 1.8,
+        "power_amps": 50,
+        "arrive_at": arrive_text,
+        "depart_at": depart_text,
+        "now": booked_at.isoformat(),
+    }
+    status, created = post_json("/reservations", payload)
+    assert status == 201, created
+    assert created["arrive_at"] == arrive_text, created
+    print(
+        "live booking ok, reservation="
+        + str(created["id"])
+        + " total="
+        + created["total"]
+    )
+
+    status, availability = get_json("/slips/1/availability?" + query)
+    assert status == 200 and availability["available"] is False, availability
+    status, overlap = post_json("/reservations", payload)
+    assert status == 409, overlap
+    print("live overlap rejected with 409")
+
+    status, fetched = get_json("/reservations/" + str(created["id"]))
+    assert status == 200 and fetched["id"] == created["id"], fetched
+
+    cancel_at = (arrive - timedelta(days=6)).isoformat()
+    status, cancelled = post_json(
+        "/reservations/" + str(created["id"]) + "/cancel",
+        {"now": cancel_at},
+    )
+    assert status == 200, cancelled
+    assert cancelled["refund"] == created["total"], cancelled
+    assert cancelled["late_cancel_fee"] == "0.00", cancelled
+    print("live early cancel ok, refund=" + cancelled["refund"])
+
+    month = booked_at.strftime("%Y-%m")
+    status, statement = get_json("/owners/1/statement?month=" + month)
+    assert status == 200, statement
+    assert statement["ledger_matches_balance"] is True, statement
+    print("live statement ok, ledger matches balance for " + month)
 
 
 def main():
@@ -145,7 +242,8 @@ def main():
     check_tcp(DB_HOST, DB_PORT, "db")
     check_cache_ping()
     check_live_postgres()
-    check_live_redis()
+    runs = check_live_redis()
+    check_booking_flow(runs)
     print("LIVE CHECK PASS")
     return 0
 

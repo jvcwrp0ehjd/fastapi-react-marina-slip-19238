@@ -35,8 +35,9 @@ docker compose --profile verify run --rm verify
 Then open http://localhost:8000 for the slip map UI. The verify run
 checks the api, PostgreSQL and Redis containers from inside the
 internal Compose network, including a real probe table write and
-read back in PostgreSQL and a probe key write and read back in
-Redis.
+read back in PostgreSQL, a probe key write and read back in Redis,
+and the full booking flow from availability through cancellation
+and statement reconciliation.
 
 All code and fixtures are original and synthetic (seed=519238), with
 zero real personal data. Licensing and provenance, including the AI

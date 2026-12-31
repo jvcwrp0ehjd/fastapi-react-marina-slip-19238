@@ -1,5 +1,5 @@
 command: PYTHON=/tmp/venvlock/bin/python bash verifier/run_verifier.sh alt
-date_utc: 2026-12-31T04:21:08Z
+date_utc: 2026-12-31T04:40:25Z
 python: Python 3.12.3
 node: v24.22.1
 docker: unavailable in this sandbox, container stack provided but not executed here
@@ -17,11 +17,11 @@ test_cross_season_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_cr
 test_double_cancel_409_and_rebook_after_cancel (test_marina_behavior.MarinaBehaviorTest.test_double_cancel_409_and_rebook_after_cancel) ... ok
 test_early_cancel_full_refund (test_marina_behavior.MarinaBehaviorTest.test_early_cancel_full_refund) ... ok
 test_exact_fit_boundary_allowed (test_marina_behavior.MarinaBehaviorTest.test_exact_fit_boundary_allowed) ... ok
-test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "94e36b6a75ec4d72", "status": 201}
+test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "1fdc9137cdcf4a6e", "status": 201}
 ok
-test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "6aa781bd38b7499a", "status": 201}
-{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "660f6b30142b48cd", "status": 422}
-{"event": "http_request", "method": "GET", "path": "/slips", "request_id": "d6517e9ed94948e7", "status": 200}
+test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "c5a64614a6044170", "status": 201}
+{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "17ab21f580b34d87", "status": 422}
+{"event": "http_request", "method": "GET", "path": "/slips", "request_id": "2e2943aba05c4ecf", "status": 200}
 ok
 test_fit_beam_and_draft_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_beam_and_draft_rejected_422) ... ok
 test_fit_length_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_length_rejected_422) ... ok
@@ -39,7 +39,7 @@ test_statement_sums_match_ledger (test_marina_behavior.MarinaBehaviorTest.test_s
 test_unknown_owner_and_slip_404 (test_marina_behavior.MarinaBehaviorTest.test_unknown_owner_and_slip_404) ... ok
 
 ----------------------------------------------------------------------
-Ran 24 tests in 0.533s
+Ran 24 tests in 0.369s
 
 OK
 ok - peak estimate matches server pricing
