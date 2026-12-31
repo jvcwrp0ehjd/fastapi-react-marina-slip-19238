@@ -69,11 +69,20 @@ PII_PATTERNS = [
 ]
 BANNED_PUNCTUATION = ["\u2014", "\u2013", "\u2022", "\u2192"]
 BOLD_LABEL = re.compile(r"^\s*[-*]\s+\*\*[^*]+\*\*:", re.MULTILINE)
+# A model_trial.py script is always a fabricated trial. The log and
+# report names are only legitimate as host written evidence under
+# audit/, and trace.jsonl only as the milestone trace under
+# milestones/; anywhere else they are fabricated trial records.
 FAKE_TRIAL_NAMES = {
     "model_trial.py",
     "model_trial_log.jsonl",
     "model_trial_report.md",
     "trace.jsonl",
+}
+HOST_EVIDENCE_DIRS = {
+    "model_trial_log.jsonl": "audit",
+    "model_trial_report.md": "audit",
+    "trace.jsonl": "milestones",
 }
 SKIP_DIRS = {".git", "node_modules", "dist", "__pycache__"}
 TEXT_SUFFIXES = {
@@ -139,7 +148,12 @@ def scan_tree(hits):
             path = os.path.join(dirpath, filename)
             rel = os.path.relpath(path, ROOT)
             if filename in FAKE_TRIAL_NAMES:
-                hits.append("fabricated trial record present: " + rel)
+                allowed_dir = HOST_EVIDENCE_DIRS.get(filename)
+                parent = os.path.dirname(rel)
+                if allowed_dir is None or parent != allowed_dir:
+                    hits.append(
+                        "fabricated trial record present: " + rel
+                    )
             if rel.startswith(os.path.join("audit", "")):
                 continue
             if filename.endswith((".db", ".db-wal", ".db-shm", ".pyc")):

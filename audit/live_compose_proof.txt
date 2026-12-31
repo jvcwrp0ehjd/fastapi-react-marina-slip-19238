@@ -1,0 +1,139 @@
+# Live Docker Verification Proof (#19238 V3.0.0)
+
+- Static AST Reachability: {'pkg': 'backend', 'entries': ['main'], 'total_modules': 20, 'reachable_count': 20, 'orphans': []}
+- Exact Duplicate Code/SQL Files: 0
+- Compose Services: ['api', 'db', 'cache', 'verify'] (valid=True, drivers_match=True)
+- Patch Divergence (`reference.patch` vs `alt_impl.patch`): SequenceMatcher = 0.239
+- Solve Container Isolation: True
+
+## NOP (Untouched Starter)
+- runner: live_docker_compose
+- verify_rc: 1
+- tail:
+9238:verify Built 
+ Container v3live19238nop-cache-1 Waiting 
+ Container v3live19238nop-api-1 Waiting 
+ Container v3live19238nop-db-1 Waiting 
+ Container v3live19238nop-api-1 Healthy 
+ Container v3live19238nop-cache-1 Healthy 
+ Container v3live19238nop-db-1 Healthy 
+ Container v3live19238nop-verify-run-63af39dc64b4 Creating 
+ Container v3live19238nop-verify-run-63af39dc64b4 Created
+--- STDOUT ---
+0510b7433df38aaf55823f6576e8801848adc1 0.0s done
+#23 exporting config sha256:61284a8c1fba1076185251cc541accbfb90e0196d94511c9ed27d581d0ba9459 0.0s done
+#23 exporting attestation manifest sha256:2c274ad9db54e4a3a61d82cfb7198c389d447856ffd3952065f7328bec7c3121 0.0s done
+#23 exporting manifest list sha256:6a94b7380caee29677be08267cb20a35d5c5250064d28c5b67c4326913ba4b81 0.0s done
+#23 naming to docker.io/library/fastapi-react-marina-slip-19238:verify done
+#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify done
+#23 DONE 0.1s
+
+#24 resolving provenance for metadata file
+#24 DONE 0.0s
+api health ok, slips=24
+api deep health ok, database=postgresql cache=redis owners=48
+catalog ok, first slip A01
+catalog summary ok, docks=4
+owner 1 balance ok
+frontend index served
+db tcp reachable at db:5432
+cache RESP ping answered PONG
+live postgres write ok, probe rows=1 slips=24
+live redis write ok, probe key read back, runs=1
+LIVE CHECK FAIL: HTTPError: HTTP Error 501: Not Implemented
+
+## Oracle Reference Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- live_pg_proof:
+7
+560
+- live_redis_proof:
+2
+total_commands_processed:22
+keyspace_hits:1
+keyspace_misses:1
+- tail:
+althy 
+ Container v3live19238oracle-verify-run-ffc86a5649aa Creating 
+ Container v3live19238oracle-verify-run-ffc86a5649aa Created 
+........{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "73efcb807db44214", "status": 201}
+.s..............
+----------------------------------------------------------------------
+Ran 24 tests in 1.449s
+
+OK (skipped=1)
+--- STDOUT ---
+verify done
+#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify done
+#23 DONE 0.1s
+
+#24 resolving provenance for metadata file
+#24 DONE 0.0s
+api health ok, slips=24
+api deep health ok, database=postgresql cache=redis owners=48
+catalog ok, first slip A01
+catalog summary ok, docks=4
+owner 1 balance ok
+frontend index served
+db tcp reachable at db:5432
+cache RESP ping answered PONG
+live postgres write ok, probe rows=1 slips=24
+live redis write ok, probe key read back, runs=1
+live availability ok for 2028-01-10T12:00:00
+live booking ok, reservation=181 total=73.00
+live overlap rejected with 409
+live early cancel ok, refund=73.00
+live statement ok, ledger matches balance for 2028-01
+LIVE CHECK PASS
+ok - peak estimate matches server pricing
+ok - cross season estimate matches server pricing
+ok - off season no power estimate
+ok - vessel fit gate mirrors slip limits
+ok - late cancel fee boundary at 24 hours
+ok - money formatting and statement totals
+UI logic tests passed: 6
+
+## Alternative Independent Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- tail:
+b-1 Healthy 
+ Container v3live19238alt-verify-run-932e915960e2 Creating 
+ Container v3live19238alt-verify-run-932e915960e2 Created 
+........{"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "9e70d30f143b4aac", "status": 201}
+.s..............
+----------------------------------------------------------------------
+Ran 24 tests in 1.442s
+
+OK (skipped=1)
+--- STDOUT ---
+y done
+#23 unpacking to docker.io/library/fastapi-react-marina-slip-19238:verify 0.0s done
+#23 DONE 0.2s
+
+#24 resolving provenance for metadata file
+#24 DONE 0.0s
+api health ok, slips=24
+api deep health ok, database=postgresql cache=redis owners=48
+catalog ok, first slip A01
+catalog summary ok, docks=4
+owner 1 balance ok
+frontend index served
+db tcp reachable at db:5432
+cache RESP ping answered PONG
+live postgres write ok, probe rows=1 slips=24
+live redis write ok, probe key read back, runs=1
+live availability ok for 2028-01-10T12:00:00
+live booking ok, reservation=181 total=73.00
+live overlap rejected with 409
+live early cancel ok, refund=73.00
+live statement ok, ledger matches balance for 2028-01
+LIVE CHECK PASS
+ok - peak estimate matches server pricing
+ok - cross season estimate matches server pricing
+ok - off season no power estimate
+ok - vessel fit gate mirrors slip limits
+ok - late cancel fee boundary at 24 hours
+ok - money formatting and statement totals
+UI logic tests passed: 6

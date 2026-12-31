@@ -1,8 +1,8 @@
-command: /tmp/venvlock/bin/python -B verifier/compliance_scan.py
-date_utc: 2026-12-31T04:42:54Z
+command: python3 -B verifier/compliance_scan.py
+date_utc: 2026-12-31T05:45:27Z
 python: Python 3.12.3
 node: v24.22.1
-docker: unavailable in this sandbox, container stack provided but not executed here
+docker: unavailable in this sandbox, host live proof in audit/live_compose_proof.txt
 database_mode: sqlite offline deterministic, seed=519238
 ---
 files scanned: 69
