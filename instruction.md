@@ -139,11 +139,15 @@ engine and the Redis cache backend that answered. The verify run
 also writes and reads back real data in both stores: it creates a
 probe table in PostgreSQL, inserts a row and counts it through
 pg8000, and it sets and reads a probe key in Redis through redis-py.
-It finishes with the booking contract against the live api:
+It continues with the booking contract against the live api:
 availability, a real reservation, overlap rejection, an early
-cancellation with a full refund, and a reconciled statement. The
-starting baseline fails that part with 501 responses, which is how
-the live check tells an unfinished tree from a finished one. The schema carries
+cancellation with a full refund, and a reconciled statement, then
+runs the full behavior suite and the UI logic tests in the same
+verify container. The starting baseline fails that chain with 501
+responses and failing behavior tests, which is how the live check
+tells an unfinished tree from a finished one. The api and verify
+services bind mount the workspace source, so the code under test is
+exactly the tree on disk. The schema carries
 a database level exclusion constraint that rejects overlapping
 confirmed stays on the same slip. Without `DATABASE_URL` and
 `REDIS_URL` the app uses a local SQLite file and an in memory cache,

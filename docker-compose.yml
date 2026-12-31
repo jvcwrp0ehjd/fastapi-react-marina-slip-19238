@@ -8,6 +8,10 @@ services:
       DATABASE_URL: postgresql://marina:${MARINA_DB_PASSWORD:-marina}@db:5432/marina
       REDIS_URL: redis://cache:6379/0
       MARINA_DB: /data/marina.db
+    volumes:
+      - ./workspace/backend:/app/workspace/backend:ro
+      - ./workspace/db:/app/workspace/db:ro
+      - ./workspace/frontend/src:/app/workspace/frontend/src:ro
     depends_on:
       db:
         condition: service_healthy
@@ -61,9 +65,23 @@ services:
       DB_PORT: "5432"
       CACHE_HOST: cache
       CACHE_PORT: "6379"
+      MARINA_ROOT: /app
     volumes:
       - ./verifier:/verify:ro
-    command: ["python3", "-B", "/verify/live_check.py"]
+      - ./workspace/backend:/app/workspace/backend:ro
+      - ./workspace/db:/app/workspace/db:ro
+      - ./workspace/frontend/src:/app/workspace/frontend/src:ro
+    command:
+      - sh
+      - -c
+      - >-
+        python3 -B /verify/live_check.py &&
+        env -u DATABASE_URL -u REDIS_URL
+        MARINA_DB=/tmp/marina-verify.db
+        python3 -B -m unittest discover -s /verify
+        -p 'test_marina_behavior.py' &&
+        node /verify/test_ui_logic.mjs
+        /app/workspace/frontend/src/bookingLogic.js
     depends_on:
       api:
         condition: service_healthy

@@ -22,6 +22,9 @@ COPY workspace/__init__.py ./workspace/__init__.py
 COPY workspace/backend/ ./workspace/backend/
 COPY workspace/db/ ./workspace/db/
 COPY --from=frontend /build/dist ./workspace/frontend/dist
+# Node runtime so the verify service can run the UI logic tests
+# against the same image the api serves from.
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 RUN mkdir -p /data \
     && addgroup --system marina \
     && adduser --system --ingroup marina marina \
