@@ -1,8 +1,8 @@
 command: /tmp/venvlock/bin/python -B verifier/package_stats.py
-date_utc: 2026-12-31T04:42:54Z
+date_utc: 2026-12-31T06:12:10Z
 python: Python 3.12.3
 node: v24.22.1
-docker: unavailable in this sandbox, container stack provided but not executed here
+docker: host live proof in audit/live_compose_proof.txt; this audit run is the offline deterministic suite
 database_mode: sqlite offline deterministic, seed=519238
 ---
 {

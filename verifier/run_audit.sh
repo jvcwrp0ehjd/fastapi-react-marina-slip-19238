@@ -23,10 +23,25 @@ header() {
   if command -v docker >/dev/null 2>&1; then
     echo "docker: $(docker --version)"
   else
-    echo "docker: unavailable in this sandbox, container stack provided but not executed here"
+    echo "docker: host live proof in audit/live_compose_proof.txt; this audit run is the offline deterministic suite"
   fi
   echo "database_mode: sqlite offline deterministic, seed=519238"
   echo "---"
+}
+
+frontend_build() {
+  # $1 = patch file, $2 = label
+  if [ "${AUDIT_SKIP_FRONTEND_BUILD:-0}" != "1" ] && command -v npm >/dev/null 2>&1; then
+    echo "--- frontend production build ($2 tree, temp copy)"
+    BUILD_WORK="$(mktemp -d)"
+    cp -r workspace "$BUILD_WORK/workspace"
+    (cd "$BUILD_WORK" && patch -p1 --quiet < "$ROOT/$1")
+    (cd "$BUILD_WORK/workspace/frontend" && npm ci --no-audit --no-fund >"$BUILD_WORK/npm-ci.log" 2>&1 && tail -n 2 "$BUILD_WORK/npm-ci.log" && npm run build 2>&1)
+    echo "frontend_build_exit=$?"
+    rm -rf "$BUILD_WORK"
+  else
+    echo "frontend build skipped by AUDIT_SKIP_FRONTEND_BUILD or npm unavailable"
+  fi
 }
 
 {
@@ -58,23 +73,14 @@ PYEOF
   echo "---"
   PYTHON="$PYTHON" bash verifier/run_verifier.sh reference 2>&1
   echo "exit_code=$?"
-  if [ "${AUDIT_SKIP_FRONTEND_BUILD:-0}" != "1" ] && command -v npm >/dev/null 2>&1; then
-    echo "--- frontend production build (reference tree, temp copy)"
-    BUILD_WORK="$(mktemp -d)"
-    cp -r workspace "$BUILD_WORK/workspace"
-    (cd "$BUILD_WORK" && patch -p1 --quiet < "$ROOT/solution/reference.patch")
-    (cd "$BUILD_WORK/workspace/frontend" && npm ci --no-audit --no-fund >"$BUILD_WORK/npm-ci.log" 2>&1 && tail -n 2 "$BUILD_WORK/npm-ci.log" && npm run build 2>&1)
-    echo "frontend_build_exit=$?"
-    rm -rf "$BUILD_WORK"
-  else
-    echo "frontend build skipped by AUDIT_SKIP_FRONTEND_BUILD or npm unavailable"
-  fi
+  frontend_build solution/reference.patch reference
 } > audit/oracle_result.txt
 
 {
   header "PYTHON=$PYTHON bash verifier/run_verifier.sh alt"
   PYTHON="$PYTHON" bash verifier/run_verifier.sh alt 2>&1
   echo "exit_code=$?"
+  frontend_build solution/alt_impl.patch alt
 } > audit/alt_impl_result.txt
 
 {

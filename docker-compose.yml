@@ -59,6 +59,8 @@ services:
     profiles: ["verify"]
     environment:
       API_URL: http://api:8000
+      API_BASE_URL: http://api:8000
+      REQUIRE_LIVE_INFRA: "1"
       DATABASE_URL: postgresql://marina:${MARINA_DB_PASSWORD:-marina}@db:5432/marina
       REDIS_URL: redis://cache:6379/0
       DB_HOST: db
@@ -76,8 +78,7 @@ services:
       - -c
       - >-
         python3 -B /verify/live_check.py &&
-        env -u DATABASE_URL -u REDIS_URL
-        MARINA_DB=/tmp/marina-verify.db
+        REQUIRE_LIVE_INFRA=1
         python3 -B -m unittest discover -s /verify
         -p 'test_marina_behavior.py' &&
         node /verify/test_ui_logic.mjs

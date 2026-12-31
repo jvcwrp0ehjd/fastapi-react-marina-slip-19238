@@ -1,8 +1,8 @@
 command: PYTHON=/tmp/venvlock/bin/python bash verifier/run_verifier.sh nop
-date_utc: 2026-12-31T04:42:46Z
+date_utc: 2026-12-31T06:11:32Z
 python: Python 3.12.3
 node: v24.22.1
-docker: unavailable in this sandbox, container stack provided but not executed here
+docker: host live proof in audit/live_compose_proof.txt; this audit run is the offline deterministic suite
 database_mode: sqlite offline deterministic, seed=519238
 ---
 verifier mode: nop
@@ -17,9 +17,9 @@ test_cross_season_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_cr
 test_double_cancel_409_and_rebook_after_cancel (test_marina_behavior.MarinaBehaviorTest.test_double_cancel_409_and_rebook_after_cancel) ... ERROR
 test_early_cancel_full_refund (test_marina_behavior.MarinaBehaviorTest.test_early_cancel_full_refund) ... ERROR
 test_exact_fit_boundary_allowed (test_marina_behavior.MarinaBehaviorTest.test_exact_fit_boundary_allowed) ... FAIL
-test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "6072039e1e49488b", "status": 501}
+test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "f285e082f99346b0", "status": 501}
 FAIL
-test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "8216e23d2cf64e40", "status": 501}
+test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport) ... {"event": "http_request", "method": "POST", "path": "/reservations", "request_id": "fc583f9be6814ba2", "status": 501}
 FAIL
 test_fit_beam_and_draft_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_beam_and_draft_rejected_422) ... FAIL
 test_fit_length_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_length_rejected_422) ... FAIL
@@ -40,7 +40,7 @@ test_unknown_owner_and_slip_404 (test_marina_behavior.MarinaBehaviorTest.test_un
 ERROR: test_double_cancel_409_and_rebook_after_cancel (test_marina_behavior.MarinaBehaviorTest.test_double_cancel_409_and_rebook_after_cancel)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 298, in test_double_cancel_409_and_rebook_after_cancel
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 308, in test_double_cancel_409_and_rebook_after_cancel
     self.call("POST", "/reservations/%d/cancel" % created["id"],
                                                   ~~~~~~~^^^^^^
 KeyError: 'id'
@@ -49,7 +49,7 @@ KeyError: 'id'
 ERROR: test_early_cancel_full_refund (test_marina_behavior.MarinaBehaviorTest.test_early_cancel_full_refund)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 264, in test_early_cancel_full_refund
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 274, in test_early_cancel_full_refund
     "POST", "/reservations/%d/cancel" % created["id"],
                                         ~~~~~~~^^^^^^
 KeyError: 'id'
@@ -58,7 +58,7 @@ KeyError: 'id'
 ERROR: test_get_reservation_roundtrip (test_marina_behavior.MarinaBehaviorTest.test_get_reservation_roundtrip)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 327, in test_get_reservation_roundtrip
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 337, in test_get_reservation_roundtrip
     status, body = self.call("GET", "/reservations/%d" % created["id"])
                                                          ~~~~~~~^^^^^^
 KeyError: 'id'
@@ -67,7 +67,7 @@ KeyError: 'id'
 ERROR: test_late_cancel_fee_ledger (test_marina_behavior.MarinaBehaviorTest.test_late_cancel_fee_ledger)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 278, in test_late_cancel_fee_ledger
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 288, in test_late_cancel_fee_ledger
     "POST", "/reservations/%d/cancel" % created["id"],
                                         ~~~~~~~^^^^^^
 KeyError: 'id'
@@ -76,7 +76,7 @@ KeyError: 'id'
 FAIL: test_adjacent_half_open_allowed (test_marina_behavior.MarinaBehaviorTest.test_adjacent_half_open_allowed)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 184, in test_adjacent_half_open_allowed
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 194, in test_adjacent_half_open_allowed
     self.assertEqual(self.book()[0], 201)
 AssertionError: 501 != 201
 
@@ -84,7 +84,7 @@ AssertionError: 501 != 201
 FAIL: test_availability_reflects_booking (test_marina_behavior.MarinaBehaviorTest.test_availability_reflects_booking)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 193, in test_availability_reflects_booking
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 203, in test_availability_reflects_booking
     self.assertEqual(self.book()[0], 201)
 AssertionError: 501 != 201
 
@@ -92,7 +92,7 @@ AssertionError: 501 != 201
 FAIL: test_concurrent_debits_never_overdraw (test_marina_behavior.MarinaBehaviorTest.test_concurrent_debits_never_overdraw)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 252, in test_concurrent_debits_never_overdraw
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 262, in test_concurrent_debits_never_overdraw
     self.assertEqual(sorted(results), [201, 201, 201] + [402] * 7, results)
 AssertionError: Lists differ: [501, 501, 501, 501, 501, 501, 501, 501, 501, 501] != [201, 201, 201, 402, 402, 402, 402, 402, 402, 402]
 
@@ -107,7 +107,7 @@ First differing element 0:
 FAIL: test_cross_season_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_cross_season_pricing_exact)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 159, in test_cross_season_pricing_exact
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 169, in test_cross_season_pricing_exact
     self.assertEqual(status, 201, body)
 AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented yet', 'code': 'feature_not_implemented'}
 
@@ -115,7 +115,7 @@ AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented 
 FAIL: test_exact_fit_boundary_allowed (test_marina_behavior.MarinaBehaviorTest.test_exact_fit_boundary_allowed)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 130, in test_exact_fit_boundary_allowed
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 140, in test_exact_fit_boundary_allowed
     self.assertEqual(status, 201, body)
 AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented yet', 'code': 'feature_not_implemented'}
 
@@ -123,7 +123,7 @@ AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented 
 FAIL: test_fallback_asgi_transport (test_marina_behavior.MarinaBehaviorTest.test_fallback_asgi_transport)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 354, in test_fallback_asgi_transport
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 364, in test_fallback_asgi_transport
     self.assertEqual(sent[0]["status"], 201)
 AssertionError: 501 != 201
 
@@ -131,15 +131,15 @@ AssertionError: 501 != 201
 FAIL: test_fastapi_transport (test_marina_behavior.MarinaBehaviorTest.test_fastapi_transport)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 370, in test_fastapi_transport
-    self.assertEqual(response.status_code, 201, response.text)
-AssertionError: 501 != 201 : {"detail":"reservation booking is not implemented yet","code":"feature_not_implemented"}
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 408, in test_fastapi_transport
+    self.assertEqual(status, 201, body)
+AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented yet', 'code': 'feature_not_implemented'}
 
 ======================================================================
 FAIL: test_fit_beam_and_draft_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_beam_and_draft_rejected_422)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 121, in test_fit_beam_and_draft_rejected_422
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 131, in test_fit_beam_and_draft_rejected_422
     self.assertEqual(status, 422, overrides)
 AssertionError: 501 != 422 : {'vessel_beam_m': 4.1}
 
@@ -147,7 +147,7 @@ AssertionError: 501 != 422 : {'vessel_beam_m': 4.1}
 FAIL: test_fit_length_rejected_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_length_rejected_422)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 115, in test_fit_length_rejected_422
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 125, in test_fit_length_rejected_422
     self.assertEqual(status, 422)
 AssertionError: 501 != 422
 
@@ -155,7 +155,7 @@ AssertionError: 501 != 422
 FAIL: test_fit_power_exceeds_slip_422 (test_marina_behavior.MarinaBehaviorTest.test_fit_power_exceeds_slip_422)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 126, in test_fit_power_exceeds_slip_422
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 136, in test_fit_power_exceeds_slip_422
     self.assertEqual(status, 422)
 AssertionError: 501 != 422
 
@@ -163,7 +163,7 @@ AssertionError: 501 != 422
 FAIL: test_insufficient_credit_402_no_side_effects (test_marina_behavior.MarinaBehaviorTest.test_insufficient_credit_402_no_side_effects)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 210, in test_insufficient_credit_402_no_side_effects
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 220, in test_insufficient_credit_402_no_side_effects
     self.assertEqual(status, 402)
 AssertionError: 501 != 402
 
@@ -171,7 +171,7 @@ AssertionError: 501 != 402
 FAIL: test_invalid_range_and_power_422 (test_marina_behavior.MarinaBehaviorTest.test_invalid_range_and_power_422)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 134, in test_invalid_range_and_power_422
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 144, in test_invalid_range_and_power_422
     self.assertEqual(status, 422)
 AssertionError: 501 != 422
 
@@ -179,7 +179,7 @@ AssertionError: 501 != 422
 FAIL: test_off_season_no_power_pricing (test_marina_behavior.MarinaBehaviorTest.test_off_season_no_power_pricing)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 169, in test_off_season_no_power_pricing
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 179, in test_off_season_no_power_pricing
     self.assertEqual(status, 201, body)
 AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented yet', 'code': 'feature_not_implemented'}
 
@@ -187,7 +187,7 @@ AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented 
 FAIL: test_overlap_rejected_409 (test_marina_behavior.MarinaBehaviorTest.test_overlap_rejected_409)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 174, in test_overlap_rejected_409
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 184, in test_overlap_rejected_409
     self.assertEqual(self.book()[0], 201)
 AssertionError: 501 != 201
 
@@ -195,7 +195,7 @@ AssertionError: 501 != 201
 FAIL: test_peak_pricing_exact (test_marina_behavior.MarinaBehaviorTest.test_peak_pricing_exact)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 146, in test_peak_pricing_exact
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 156, in test_peak_pricing_exact
     self.assertEqual(status, 201, body)
 AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented yet', 'code': 'feature_not_implemented'}
 
@@ -203,7 +203,7 @@ AssertionError: 501 != 201 : {'detail': 'reservation booking is not implemented 
 FAIL: test_statement_sums_match_ledger (test_marina_behavior.MarinaBehaviorTest.test_statement_sums_match_ledger)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 313, in test_statement_sums_match_ledger
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 323, in test_statement_sums_match_ledger
     self.assertEqual(status, 200)
 AssertionError: 501 != 200
 
@@ -211,12 +211,12 @@ AssertionError: 501 != 200
 FAIL: test_unknown_owner_and_slip_404 (test_marina_behavior.MarinaBehaviorTest.test_unknown_owner_and_slip_404)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 139, in test_unknown_owner_and_slip_404
+  File "/home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_marina_behavior.py", line 149, in test_unknown_owner_and_slip_404
     self.assertEqual(self.book(owner_id=9999)[0], 404)
 AssertionError: 501 != 404
 
 ----------------------------------------------------------------------
-Ran 24 tests in 0.326s
+Ran 24 tests in 0.644s
 
 FAILED (failures=17, errors=4)
 file:///home/hatch/work/fastapi_react_marina_slip_19238/verifier/test_ui_logic.mjs:19

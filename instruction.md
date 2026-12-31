@@ -50,6 +50,69 @@ the React UI, without breaking the catalog, health or owner endpoints.
    entries for that month, totals by kind, the month total, the current
    balance, and whether the all time ledger sum matches the balance.
 
+### Exact interface contracts
+
+These names and shapes are part of the contract. A clean room
+implementation that matches only this section must line up with the
+verifier exactly.
+
+`POST /reservations` success (201) returns one flat JSON object: the
+reservation view fields `id`, `slip_id`, `owner_id`, `vessel_name`,
+`vessel_length_m`, `vessel_beam_m`, `vessel_draft_m`, `power_amps`,
+`arrive_at`, `depart_at`, `nights`, `dockage_fee`, `shore_power_fee`,
+`total`, `total_cents` and `status` (`"confirmed"`), plus
+`balance_after`. Money fields `dockage_fee`, `shore_power_fee`,
+`total` and `balance_after` are decimal strings with two places, for
+example `"73.00"`; `total_cents` is the integer cent amount.
+`GET /reservations/{id}` returns the same flat reservation view
+without `balance_after`. `POST /reservations/{id}/cancel` success
+(200) returns the flat reservation view with `status` `"cancelled"`
+plus `late_cancel` (boolean), `late_cancel_fee`, `refund` and
+`balance_after` as decimal strings. Availability returns
+`{"slip_id", "arrive_at", "depart_at", "available", "conflicts"}`
+where `conflicts` is a list of flat reservation views. A statement
+returns `owner_id`, `month`, `entries` (each with `id`,
+`reservation_id`, `kind`, `amount_cents`, `amount`,
+`balance_after`, `created_at`, `memo`), `totals_by_kind_cents`,
+`month_total_cents`, `month_total`, `balance_cents`, `balance`,
+`all_time_ledger_sum_cents` and `ledger_matches_balance`.
+
+Every error response is `{"detail": <human readable text>, "code":
+<machine code>}`. The exact codes are: `vessel_does_not_fit` (422,
+vessel dimension or shore power above the slip limits),
+`invalid_dimensions` (422, non positive vessel dimension),
+`invalid_power` (422, power not 0, 30 or 50), `invalid_range` (422,
+departure at or before arrival), `slip_not_found` (404),
+`owner_not_found` (404), `reservation_not_found` (404),
+`slip_overlap` (409, confirmed stay overlaps on the same slip),
+`not_cancellable` (409, reservation is not confirmed, including a
+second cancel), and `insufficient_credit` (402, balance below the
+booking total, with no side effects).
+
+The pure helpers in `workspace/frontend/src/bookingLogic.js` must
+export exactly these functions with these camelCase shapes:
+
+- `estimateFee({ lengthM, powerAmps, arriveAt, departAt })` returns
+  `{ nights, dockageCents, powerCents, totalCents }` in integer
+  cents, using the same seasonal pricing as the server. Example:
+  length 10, 50A, 2026-07-10T12:00:00Z to 2026-07-12T12:00:00Z gives
+  nights 2, dockageCents 8400, powerCents 2900, totalCents 11300.
+  Cross season example: length 10, 30A, 2026-05-31T12:00:00Z to
+  2026-06-02T12:00:00Z gives dockage 73.00 (one shoulder night and
+  one peak night) and totalCents 8900.
+- `vesselFits(slip, vessel)` where slip carries `max_length_m`,
+  `max_beam_m`, `max_draft_m` and `power_amps`, and vessel is
+  `{ lengthM, beamM, draftM, powerAmps }`; returns a boolean, with
+  exact boundary values allowed.
+- `lateCancelFeeCents(totalCents, arriveAt, now)` returns 0 when
+  `now` is more than 24 hours before `arriveAt`, otherwise 25
+  percent of `totalCents` rounded half up (11300 at exactly 24
+  hours before arrival gives 2825).
+- `statementTotalCents(entries)` sums `amount_cents` over statement
+  entries and returns the integer cent total.
+- `formatMoney(cents)` and `formatSignedMoney(cents)` already exist
+  in the baseline and must keep working.
+
 ### Business rules
 
 1. Vessel fit. Length, beam and draft must each be at or below the slip
@@ -94,7 +157,7 @@ dates, see which slips fit the vessel, see a seasonal fee estimate that
 matches the server pricing, book, cancel by reservation id, and load a
 monthly statement. API errors such as fit, overlap and insufficient
 credit must surface as visible alerts. Pure pricing and fit helpers
-live in `frontend/src/bookingLogic.js` so they can be tested offline
+live in `workspace/frontend/src/bookingLogic.js` so they can be tested offline
 with Node.
 
 ## Running
@@ -139,11 +202,19 @@ engine and the Redis cache backend that answered. The verify run
 also writes and reads back real data in both stores: it creates a
 probe table in PostgreSQL, inserts a row and counts it through
 pg8000, and it sets and reads a probe key in Redis through redis-py.
-It continues with the booking contract against the live api:
-availability, a real reservation, overlap rejection, an early
-cancellation with a full refund, and a reconciled statement, then
-runs the full behavior suite and the UI logic tests in the same
-verify container. The starting baseline fails that chain with 501
+It continues with the full booking contract against the live api,
+PostgreSQL and Redis under `REQUIRE_LIVE_INFRA=1`: vessel fit 422,
+peak, shoulder, off season and cross season pricing including the
+73.00 dockage case, adjacent half open stays, the PostgreSQL
+`reservations_no_overlap` GiST exclusion constraint rejecting a
+direct overlapping insert, insufficient credit 402, concurrent
+bookings that never overdraw one balance, the 25 percent late
+cancel fee inside 24 hours, a repeat cancel returning 409, and a
+reconciled statement. The verify service never clears
+`DATABASE_URL` or `REDIS_URL` and never falls back to SQLite: the
+behavior suite runs in the same live mode against `API_BASE_URL`
+with the standard library HTTP client, with zero skipped tests,
+followed by the UI logic tests. The starting baseline fails that chain with 501
 responses and failing behavior tests, which is how the live check
 tells an unfinished tree from a finished one. The api and verify
 services bind mount the workspace source, so the code under test is

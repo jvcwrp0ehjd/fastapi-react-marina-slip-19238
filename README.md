@@ -36,9 +36,14 @@ Then open http://localhost:8000 for the slip map UI. The verify run
 checks the api, PostgreSQL and Redis containers from inside the
 internal Compose network, including a real probe table write and
 read back in PostgreSQL, a probe key write and read back in Redis,
-the full booking flow from availability through cancellation and
-statement reconciliation, and then the complete behavior and UI
-logic test suites.
+the full booking contract under `REQUIRE_LIVE_INFRA=1` (vessel fit
+422, cross season pricing, adjacent half open stays, the GiST
+exclusion constraint, insufficient credit 402, concurrent debit
+safety, late cancel fee and repeat cancel 409) against the live
+api, PostgreSQL and Redis with no SQLite fallback, and then the
+live behavior suite with zero skipped tests plus the UI logic
+tests. Host evidence lives in `audit/live_compose_proof.txt` and
+`audit/model_trial_*` once the host reruns them.
 
 All code and fixtures are original and synthetic (seed=519238), with
 zero real personal data. Licensing and provenance, including the AI

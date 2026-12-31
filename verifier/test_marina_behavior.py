@@ -1,9 +1,15 @@
 """Behavior only verifier for the marina slip reservation task.
 
-Tests drive the public HTTP dispatch contract (and, when the pinned
-dependencies are installed, the real FastAPI app through TestClient).
-No test inspects source code shape, so any implementation that honors
-the specified behavior passes.
+Offline, tests drive the public HTTP dispatch contract against a
+fresh seeded SQLite file, plus the real FastAPI app over its ASGI
+interface when the pinned dependencies are installed (the standard
+library fallback ASGI app otherwise, so nothing is ever skipped).
+With REQUIRE_LIVE_INFRA=1 the suite instead runs against the live
+Compose stack: API_BASE_URL over the standard library HTTP client,
+direct PostgreSQL writes through pg8000 and Redis through redis-py,
+with no SQLite fallback and zero skipped tests. No test inspects
+source code shape, so any implementation that honors the specified
+behavior passes.
 """
 import asyncio
 import importlib.util
@@ -14,6 +20,10 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 ROOT = os.environ.get("MARINA_ROOT") or os.path.join(os.path.dirname(__file__), "..")
 ROOT = os.path.abspath(ROOT)
@@ -355,24 +365,311 @@ class MarinaBehaviorTest(unittest.TestCase):
         payload = json.loads(sent[1]["body"].decode())
         self.assertEqual(payload["total"], "113.00")
 
-    @unittest.skipUnless(
-        importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"),
-        "fastapi test client dependencies not installed",
-    )
     def test_fastapi_transport(self):
-        os.environ["MARINA_DB"] = self.db_path
-        from fastapi.testclient import TestClient
+        # Drive the real ASGI app directly with the standard library:
+        # FastAPI when the pinned dependencies are installed, the
+        # fallback ASGI app otherwise. Never skipped, no httpx needed.
+        if importlib.util.find_spec("fastapi"):
+            os.environ["MARINA_DB"] = self.db_path
+            from workspace.backend.main import build_app
 
-        from workspace.backend.main import build_app
+            app = build_app(self.db_path)
+        else:
+            app = FallbackASGI(self.service)
 
-        client = TestClient(build_app(self.db_path))
-        response = client.post("/reservations", json=BOOKING)
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.json()["total"], "113.00")
-        response = client.post("/reservations", json=dict(BOOKING, vessel_length_m=99))
-        self.assertEqual(response.status_code, 422)
-        response = client.get("/slips")
-        self.assertEqual(len(response.json()["slips"]), 24)
+        async def call_asgi(method, path, payload=None):
+            body = json.dumps(payload).encode() if payload else b""
+            sent = []
+
+            async def receive():
+                return {"type": "http.request", "body": body,
+                        "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await app(
+                {"type": "http", "method": method, "path": path,
+                 "query_string": b"", "headers": [
+                     (b"content-type", b"application/json"),
+                     (b"host", b"testserver"),
+                 ]},
+                receive, send,
+            )
+            status = sent[0]["status"]
+            data = b"".join(
+                m.get("body", b"") for m in sent
+                if m["type"] == "http.response.body"
+            )
+            return status, json.loads(data.decode() or "{}")
+
+        status, body = asyncio.run(
+            call_asgi("POST", "/reservations", BOOKING))
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["total"], "113.00")
+        status, _ = asyncio.run(call_asgi(
+            "POST", "/reservations", dict(BOOKING, vessel_length_m=99)))
+        self.assertEqual(status, 422)
+        status, body = asyncio.run(call_asgi("GET", "/slips"))
+        self.assertEqual(len(body["slips"]), 24)
+
+
+class LiveInfraBehaviorTest(unittest.TestCase):
+    """Live Compose contract tests, selected by REQUIRE_LIVE_INFRA=1.
+
+    Every test talks to the api container over HTTP with the standard
+    library client and, where the contract is about the stores
+    themselves, writes directly to PostgreSQL through pg8000 and to
+    Redis through redis-py. Slots and fixture owners are keyed by a
+    Redis counter so reruns against a persistent volume stay clean.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = os.environ.get(
+            "API_BASE_URL", os.environ.get("API_URL", "http://api:8000")
+        ).rstrip("/")
+        cls.database_url = os.environ["DATABASE_URL"]
+        cls.redis_url = os.environ["REDIS_URL"]
+        import redis
+
+        cls.cache = redis.from_url(cls.redis_url, socket_connect_timeout=5)
+        cls.runs = int(cls.cache.incr("marina:live-behavior-count"))
+
+    def call(self, method, path, body=None):
+        request = urllib.request.Request(
+            self.api + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"accept": "application/json",
+                     "content-type": "application/json"},
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, json.loads(
+                    response.read().decode())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode())
+
+    def payload(self, arrive, depart, **overrides):
+        body = {
+            "owner_id": 1, "slip_id": 1, "vessel_name": "Live Behavior",
+            "vessel_length_m": 10, "vessel_beam_m": 3.5,
+            "vessel_draft_m": 1.8, "power_amps": 50,
+            "arrive_at": arrive.isoformat(),
+            "depart_at": depart.isoformat(),
+            "now": (arrive - timedelta(days=7)).isoformat(),
+        }
+        body.update(overrides)
+        return body
+
+    def book(self, arrive, depart, **overrides):
+        return self.call(
+            "POST", "/reservations",
+            self.payload(arrive, depart, **overrides))
+
+    def cancel(self, reservation_id, now):
+        return self.call(
+            "POST", "/reservations/%d/cancel" % reservation_id,
+            {"now": now.isoformat()})
+
+    def pg(self):
+        import pg8000.dbapi
+
+        parsed = urlparse(self.database_url)
+        return pg8000.dbapi.connect(
+            user=parsed.username, password=parsed.password,
+            host=parsed.hostname, port=parsed.port or 5432,
+            database=(parsed.path or "/marina").lstrip("/"))
+
+    def fresh_owner(self, offset, balance_cents):
+        owner_id = 920000 + self.runs * 10 + offset
+        conn = self.pg()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO owners (id, display_name, balance_cents,"
+                " version) VALUES (%s, 'Live Behavior Owner', %s, 0)"
+                " ON CONFLICT (id) DO UPDATE SET"
+                " balance_cents = EXCLUDED.balance_cents",
+                (owner_id, balance_cents))
+            cursor.execute(
+                "DELETE FROM ledger WHERE owner_id = %s", (owner_id,))
+            cursor.execute(
+                "INSERT INTO ledger (owner_id, reservation_id, kind,"
+                " amount_cents, balance_after_cents, created_at, memo)"
+                " VALUES (%s, NULL, 'opening_credit', %s, %s,"
+                " '2026-06-01T09:00:00', 'live behavior fixture')",
+                (owner_id, balance_cents, balance_cents))
+            conn.commit()
+        finally:
+            conn.close()
+        return owner_id
+
+    def test_live_deep_health_engines(self):
+        status, body = self.call("GET", "/health/deep")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["database"]["engine"], "postgresql")
+        self.assertTrue(body["database"]["reachable"])
+        self.assertEqual(body["cache"]["backend"], "redis")
+        self.assertTrue(body["cache"]["reachable"])
+        self.cache.set("marina:live-behavior-probe", str(self.runs))
+        value = self.cache.get("marina:live-behavior-probe")
+        if isinstance(value, bytes):
+            value = value.decode()
+        self.assertEqual(value, str(self.runs))
+
+    def test_live_vessel_fit_422(self):
+        arrive = datetime(2040 + self.runs, 7, 10, 12)
+        status, body = self.book(
+            arrive, arrive + timedelta(days=2), vessel_length_m=12.5)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "vessel_does_not_fit")
+        status, body = self.book(
+            arrive, arrive + timedelta(days=2), vessel_beam_m=4.1)
+        self.assertEqual(status, 422, body)
+        status, body = self.book(
+            arrive, arrive + timedelta(days=2), slip_id=2,
+            vessel_length_m=7, vessel_beam_m=2.8, vessel_draft_m=1.2)
+        self.assertEqual(status, 422, body)
+
+    def test_live_cross_season_pricing_73(self):
+        arrive = datetime(2040 + self.runs, 5, 31, 12)
+        status, created = self.book(
+            arrive, arrive + timedelta(days=2), power_amps=30,
+            now=(arrive - timedelta(days=11)).isoformat())
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["dockage_fee"], "73.00")
+        self.assertEqual(created["shore_power_fee"], "16.00")
+        self.assertEqual(created["total"], "89.00")
+        self.assertIn("balance_after", created)
+        status, cancelled = self.cancel(
+            created["id"], arrive - timedelta(days=10))
+        self.assertEqual(status, 200, cancelled)
+        self.assertEqual(cancelled["refund"], "89.00")
+
+    def test_live_peak_and_off_season_pricing(self):
+        arrive = datetime(2040 + self.runs, 8, 24, 12)
+        status, created = self.book(arrive, arrive + timedelta(days=2))
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["dockage_fee"], "84.00")
+        self.assertEqual(created["total"], "113.00")
+        self.cancel(created["id"], arrive - timedelta(days=6))
+        arrive = datetime(2041 + self.runs, 1, 10, 12)
+        status, created = self.book(
+            arrive, arrive + timedelta(days=3), power_amps=0)
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["total"], "66.00")
+        self.cancel(created["id"], arrive - timedelta(days=6))
+
+    def test_live_adjacent_half_open_and_overlap(self):
+        base = datetime(2040 + self.runs, 8, 3, 12)
+        status, first = self.book(base, base + timedelta(days=2))
+        self.assertEqual(status, 201, first)
+        status, body = self.book(
+            base + timedelta(days=1), base + timedelta(days=3))
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["code"], "slip_overlap")
+        status, after = self.book(
+            base + timedelta(days=2), base + timedelta(days=3))
+        self.assertEqual(status, 201, after)
+        status, before = self.book(base - timedelta(days=1), base)
+        self.assertEqual(status, 201, before)
+        for row in (first, after, before):
+            status, cancelled = self.cancel(
+                row["id"], base - timedelta(days=6))
+            self.assertEqual(status, 200, cancelled)
+            self.assertEqual(cancelled["refund"], row["total"])
+
+    def test_live_gist_exclusion_constraint(self):
+        base = datetime(2040 + self.runs, 8, 10, 12)
+        status, first = self.book(base, base + timedelta(days=2))
+        self.assertEqual(status, 201, first)
+        conn = self.pg()
+        try:
+            cursor = conn.cursor()
+            with self.assertRaises(Exception) as caught:
+                cursor.execute(
+                    "INSERT INTO reservations (slip_id, owner_id,"
+                    " vessel_name, vessel_length_m, vessel_beam_m,"
+                    " vessel_draft_m, power_amps, arrive_at, depart_at,"
+                    " nights, dockage_cents, power_cents, total_cents,"
+                    " status, created_at) VALUES (1, 1, 'Direct', 10,"
+                    " 3.5, 1.8, 50, %s, %s, 2, 8400, 2900, 11300,"
+                    " 'confirmed', '2026-07-01T09:00:00')",
+                    (base.isoformat(),
+                     (base + timedelta(days=2)).isoformat()))
+                conn.commit()
+            self.assertIn("reservations_no_overlap", str(caught.exception))
+            conn.rollback()
+        finally:
+            conn.close()
+        self.cancel(first["id"], base - timedelta(days=6))
+
+    def test_live_insufficient_credit_402(self):
+        arrive = datetime(2040 + self.runs, 7, 20, 12)
+        status, body = self.book(
+            arrive, arrive + timedelta(days=2), owner_id=2)
+        self.assertEqual(status, 402, body)
+        self.assertEqual(body["code"], "insufficient_credit")
+        status, owner = self.call("GET", "/owners/2")
+        self.assertEqual(owner["balance"], "50.00")
+
+    def test_live_concurrent_debits_never_overdraw(self):
+        owner_id = self.fresh_owner(1, 50000)
+        status, catalog = self.call("GET", "/slips")
+        slip_ids = [
+            slip["id"] for slip in catalog["slips"]
+            if slip["max_length_m"] >= 9 and slip["max_beam_m"] >= 3
+            and slip["max_draft_m"] >= 1.5 and slip["power_amps"] >= 30
+        ][:10]
+        self.assertEqual(len(slip_ids), 10)
+        arrive = datetime(2040 + self.runs, 7, 10, 12)
+        results = []
+
+        def worker(slip_id):
+            results.append(self.book(
+                arrive, arrive + timedelta(days=2), owner_id=owner_id,
+                slip_id=slip_id, vessel_length_m=9, vessel_beam_m=3,
+                vessel_draft_m=1.5, power_amps=30)[0])
+
+        threads = [threading.Thread(target=worker, args=(sid,))
+                   for sid in slip_ids]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(sorted(results), [201] * 5 + [402] * 5, results)
+        status, owner = self.call("GET", "/owners/%d" % owner_id)
+        self.assertEqual(owner["balance"], "42.00")
+        status, stmt = self.call(
+            "GET", "/owners/%d/statement?month=%s"
+            % (owner_id, (arrive - timedelta(days=7)).strftime("%Y-%m")))
+        self.assertTrue(stmt["ledger_matches_balance"], stmt)
+
+    def test_live_late_cancel_and_repeat_409(self):
+        owner_id = self.fresh_owner(2, 50000)
+        arrive = datetime(2040 + self.runs, 7, 17, 12)
+        status, created = self.book(
+            arrive, arrive + timedelta(days=2), owner_id=owner_id)
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["total"], "113.00")
+        status, cancelled = self.cancel(
+            created["id"], arrive - timedelta(hours=24))
+        self.assertEqual(status, 200, cancelled)
+        self.assertTrue(cancelled["late_cancel"])
+        self.assertEqual(cancelled["late_cancel_fee"], "28.25")
+        self.assertEqual(cancelled["refund"], "84.75")
+        status, body = self.cancel(
+            created["id"], arrive - timedelta(hours=23))
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["code"], "not_cancellable")
+
+
+def load_tests(loader, standard_tests, pattern):
+    if os.environ.get("REQUIRE_LIVE_INFRA") == "1":
+        return loader.loadTestsFromTestCase(LiveInfraBehaviorTest)
+    return loader.loadTestsFromTestCase(MarinaBehaviorTest)
 
 
 if __name__ == "__main__":

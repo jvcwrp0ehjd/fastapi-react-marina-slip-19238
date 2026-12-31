@@ -1,9 +1,13 @@
 """Negative controls: partial or cheating variants must fail the verifier.
 
-Each control copies the baseline workspace, applies the reference patch,
-then applies one targeted mutation that removes a single protection.
-The relevant behavior tests are executed for real against the mutated
-tree. This script exits 0 only when every mutated variant fails.
+Each control copies the baseline workspace, applies the reference
+patch, then applies one small hand-written negative control patch
+that removes a single protection (for example disabling the vessel
+fit gate or the overlap guard). These are plain functional breakage
+cases written out by hand in this file, applied as ordinary source
+edits to a throwaway copy. The relevant behavior tests are executed
+for real against the patched tree. This script exits 0 only when
+every broken variant fails.
 """
 import os
 import shutil
@@ -68,18 +72,18 @@ CONTROLS = [
     {
         "name": "missing_fit_check",
         "tests": ["test_fit_length_rejected_422", "test_fit_power_exceeds_slip_422"],
-        "mutate": lambda src: src.replace(
+        "control_patch": lambda src: src.replace(
             "if not vessel_fits(slip, dims):", "if False:", 1),
     },
     {
         "name": "overlap_allowed",
         "tests": ["test_overlap_rejected_409"],
-        "mutate": lambda src: src.replace("if overlapping:", "if False:", 1),
+        "control_patch": lambda src: src.replace("if overlapping:", "if False:", 1),
     },
     {
         "name": "unlocked_overdraft_debit",
         "tests": ["test_concurrent_debits_never_overdraw"],
-        "mutate": lambda src: (
+        "control_patch": lambda src: (
             src.replace("conn.begin_write()", "conn.begin_deferred()", 1)
                .replace("debited = debit_atomically(conn, booking[\"owner_id\"], total_cents)",
                         "debited = debit_unlocked(conn, booking[\"owner_id\"], total_cents)", 1)
@@ -89,7 +93,7 @@ CONTROLS = [
     {
         "name": "missing_late_cancel_ledger",
         "tests": ["test_late_cancel_fee_ledger"],
-        "mutate": lambda src: src.replace("if late_fee_cents > 0:", "if False:", 1),
+        "control_patch": lambda src: src.replace("if late_fee_cents > 0:", "if False:", 1),
     },
 ]
 
@@ -112,11 +116,11 @@ def run_control(control):
             tree, "workspace", "backend", "booking.py")
         with open(service_path, encoding="utf-8") as fh:
             source = fh.read()
-        mutated = control["mutate"](source)
-        if mutated == source:
-            return control["name"], False, "mutation anchor not found"
+        patched = control["control_patch"](source)
+        if patched == source:
+            return control["name"], False, "negative control anchor not found"
         with open(service_path, "w", encoding="utf-8") as fh:
-            fh.write(mutated)
+            fh.write(patched)
         test_names = [
             "test_marina_behavior.MarinaBehaviorTest." + t for t in control["tests"]
         ]

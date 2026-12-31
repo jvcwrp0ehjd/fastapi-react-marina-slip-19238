@@ -38,5 +38,9 @@ audit:
   - audit/spdx_inventory.json
   - audit/compliance_scan.txt
   - audit/package_stats.txt
+  - audit/live_compose_proof.txt
+  - audit/model_trial_diff.patch
+  - audit/model_trial_log.jsonl
+  - audit/model_trial_report.md
   - audit/SHA256SUMS
 license: MIT
